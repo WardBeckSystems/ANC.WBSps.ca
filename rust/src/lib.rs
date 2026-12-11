@@ -2,11 +2,15 @@
 //! ANC: SMPTE ST 2110-40 ancillary data, sent and received (user, 2026-12-11: "an AnC data receiver module …
 //! and an anc data generator that generates a meta data payload over SMPTE ST 2110-40 payloads").
 //!
-//! ADG-40, the generator: one RTP packet a frame (RFC 8331, payload type 100, 90 kHz, the marker on each since a
-//! frame is one packet), its time the TAI clock's, carrying
-//!   - ATC timecode (ST 12-2, DID 0x60 / 0x60, line 9): UTC time of day at the frame rate (drop-frame at 29.97 / 59.94)
-//!   - CEA-708 CDP (DID 0x61 / 0x01, line 10) with CEA-608 field 1 captions: the CAPTION text, roll-up 2, every 5 s
-//!   - the metadata (DID 0x50 / 0x01, line 11): the TEXT, UTF-8, up to 255 bytes
+//! ADG-40, the generator: one RTP packet each TC100 frame, 100 a second (RFC 8331, payload type 100, 90 kHz: 900
+//! ticks a frame, the marker on each), on the TAI clock, carrying
+//!   - ATC timecode (ST 12-2, DID 0x60 / 0x60, line 9): always TC100 UTC, the TCG's own (user, 2026-12-11: "this
+//!     should always be the UTC 100 from the tcg"): the very LTC word the TCG writes (wbs_generators::ltc), its frame
+//!     quad 0-24 in the frame field and the frame in the quad in bits 27 and 43
+//!   - CEA-708 CDP (DID 0x61 / 0x01, line 10) with CEA-608 field 1 captions on every fourth (a 25 fps CDP): the
+//!     CAPTION text, roll-up 2, every 5 s
+//!   - the metadata (DID 0x50 / 0x01, line 11): the song playing (user, 2026-12-11: "the meta data should be the song
+//!     name"), "Artist - Title" from MPRIS (services::aes67().song()), UTF-8, up to 255 bytes; none while none plays
 //!
 //! to 239.40.<host octet 4>.1:5040 (127.0.0.1 in WBS_DRY_RUN), announced over SAP by Discovery (owner "anc").
 //!
@@ -15,7 +19,7 @@
 //! and what went wrong (RTP sequence gaps, parity and checksum errors, truncated payloads).
 //!
 //!   GET  /api/anc   {gen: {…}, rx: {…}, sources: [{key, name}]}
-//!   POST /api/anc   {gen: {enable, name, text, caption, rate, tc, cc, meta, group, port}} | {rx: {enable, src, group, port}}
+//!   POST /api/anc   {gen: {enable, name, caption, tc, cc, meta, group, port}} | {rx: {enable, src, group, port, clear}}
 
 pub mod plugin;
 pub mod st2110_40;
@@ -37,25 +41,13 @@ const OWNER: &str = "anc";
 const PT: u8 = 100;
 /// 5040 ("-40"), off AES67's 5004 so a receiver bound to its port hears no audio streams
 pub const DEFAULT_PORT: u16 = 5040;
+/// TC100: 100 frames a second, the TCG's house rate
+pub const FPS: u64 = 100;
+/// the timecode's name on the face and in the SDP
+pub const TC_NAME: &str = "TC100 UTC";
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-pub fn rates() -> [(&'static str, Rate); 8] {
-    [
-        ("23.98", Rate { num: 24000, den: 1001 }),
-        ("24", Rate { num: 24, den: 1 }),
-        ("25", Rate { num: 25, den: 1 }),
-        ("29.97", Rate { num: 30000, den: 1001 }),
-        ("30", Rate { num: 30, den: 1 }),
-        ("50", Rate { num: 50, den: 1 }),
-        ("59.94", Rate { num: 60000, den: 1001 }),
-        ("60", Rate { num: 60, den: 1 }),
-    ]
-}
-fn rate_of(s: &str) -> Rate {
-    rates().iter().find(|(k, _)| *k == s).map(|(_, r)| *r).unwrap_or(Rate { num: 30000, den: 1001 })
 }
 
 /// 239.40.<host octet 4>.1: ST 2110-40's "40", this machine's own group.
@@ -68,15 +60,14 @@ pub fn default_group() -> Ipv4Addr {
 struct Gen {
     enable: bool,
     name: String,
-    text: String,
     caption: String,
-    rate: String,
     tc: bool,
     cc: bool,
     meta: bool,
     group: String,
     port: u16,
     // running
+    song: String,
     frames: u64,
     last_tc: String,
     error: String,
@@ -89,14 +80,13 @@ fn gen() -> &'static Mutex<Gen> {
         Mutex::new(Gen {
             enable: false,
             name: format!("{} ANC", wbs_sdp_host()),
-            text: "WARD-BECK ADG-40 ANC METADATA".into(),
             caption: "WARD-BECK SYSTEMS ANC TEST".into(),
-            rate: "29.97".into(),
             tc: true,
             cc: true,
             meta: true,
             group: default_group().to_string(),
             port: DEFAULT_PORT,
+            song: String::new(),
             frames: 0,
             last_tc: String::new(),
             error: String::new(),
@@ -110,11 +100,10 @@ fn wbs_sdp_host() -> String {
     if h.is_empty() { "WBS".into() } else { h.to_uppercase() }
 }
 
-/// The generator's SDP (ST 2110-40 / RFC 8331: smpte291/90000, its DID_SDID pairs).
+/// The generator's SDP (ST 2110-40 / RFC 8331: smpte291/90000, its DID_SDID pairs, 100 frames a second).
 pub fn gen_sdp() -> String {
     let g = lock(gen());
     let host = wbs_net::host_v4();
-    let r = rate_of(&g.rate);
     let mut ids = Vec::new();
     if g.tc {
         ids.push("DID_SDID={0x60,0x60}");
@@ -129,11 +118,11 @@ pub fn gen_sdp() -> String {
     if !fmtp.is_empty() {
         fmtp.push(';');
     }
-    fmtp.push_str(&format!("exactframerate={}", if r.den == 1 { r.num.to_string() } else { format!("{}/{}", r.num, r.den) }));
+    fmtp.push_str(&format!("exactframerate={FPS}"));
     let sess = wbs_sdp::fnv(&format!("{}{}", g.group, g.port));
     let refclk = wbs_net::refclk(services::aoip().ptp_leader());
     format!(
-        "v=0\r\no=- {sess} 1 IN IP4 {host}\r\ns={name}\r\ni=Ward-Beck ADG-40 ANC generator: ATC timecode, CEA-608 captions, user metadata (SMPTE ST 2110-40)\r\n\
+        "v=0\r\no=- {sess} 1 IN IP4 {host}\r\ns={name}\r\ni=Ward-Beck ADG-40 ANC generator: {TC_NAME} timecode (the TCG's), CEA-608 captions, the song as metadata (SMPTE ST 2110-40)\r\n\
          c=IN IP4 {grp}/32\r\nt=0 0\r\na=clock-domain:PTPv2 0\r\nm=video {port} RTP/AVP {PT}\r\nc=IN IP4 {grp}/32\r\n\
          a=source-filter: incl IN IP4 {grp} {host}\r\na=rtpmap:{PT} smpte291/90000\r\na=fmtp:{PT} {fmtp}\r\n\
          a=ts-refclk:{refclk}\r\na=mediaclk:direct=0\r\n",
@@ -156,7 +145,17 @@ fn announce() {
     services::discovery().put_owned(OWNER, outs);
 }
 
-/// Frames since UTC midnight → timecode (drop-frame counting at 29.97 / 59.94).
+/// TC100 frame `n` of the UTC day, as the TCG labels it.
+pub fn tc100(n: u64) -> wbs_generators::ltc::Tc {
+    wbs_generators::ltc::label(&wbs_generators::ltc::RATES[6], n)
+}
+
+/// "13:45:07:87": the TCG's own way of writing it.
+fn tc100_text(t: &wbs_generators::ltc::Tc) -> String {
+    t.to_string()
+}
+
+/// Frames since UTC midnight → timecode (drop-frame counting at 29.97 / 59.94); the receiver's for other rates.
 pub fn tc_of(frames_today: u64, r: Rate) -> Tc {
     let fps = r.nominal() as u64;
     let mut n = frames_today;
@@ -178,7 +177,7 @@ pub fn tc_of(frames_today: u64, r: Rate) -> Tc {
     }
 }
 
-/// CEA-608 pairs waiting to go out, one a frame (field 1).
+/// CEA-608 pairs waiting to go out, one a CDP (field 1).
 struct Captions {
     queue: std::collections::VecDeque<[u8; 2]>,
     last: Option<Instant>,
@@ -194,6 +193,21 @@ fn caption_burst(text: &str) -> Vec<[u8; 2]> {
     v
 }
 
+/// The song, asked every 3 s off the frame loop (MPRIS asks the session bus: too slow for 10 ms frames).
+fn song_loop() {
+    loop {
+        let (on, meta) = {
+            let g = lock(gen());
+            (g.enable, g.meta)
+        };
+        if on && meta {
+            let s = services::aes67().song();
+            lock(gen()).song = s;
+        }
+        std::thread::sleep(Duration::from_secs(3));
+    }
+}
+
 fn gen_loop() {
     let mut sock: Option<UdpSocket> = None;
     let (mut seq, mut esn) = (0u16, 0u16);
@@ -201,24 +215,20 @@ fn gen_loop() {
     let mut cdp_seq = 0u16;
     let mut caps = Captions { queue: Default::default(), last: None };
     let mut last_frame: Option<u64> = None;
+    let cdp_rate = Rate { num: 25, den: 1 };
     loop {
-        let (enable, r) = {
-            let g = lock(gen());
-            (g.enable, rate_of(&g.rate))
-        };
-        if !enable {
+        if !lock(gen()).enable {
             sock = None;
             last_frame = None;
             std::thread::sleep(Duration::from_millis(100));
             continue;
         }
-        // the next frame on the TAI clock
+        // the next TC100 frame on the TAI clock
         let tai = wbs_common::current_tai_ns() as u128;
-        let frame = (tai * r.num as u128 / (r.den as u128 * 1_000_000_000)) as u64;
-        let next_ns = ((frame as u128 + 1) * r.den as u128 * 1_000_000_000).div_ceil(r.num as u128);
+        let frame = (tai * FPS as u128 / 1_000_000_000) as u64;
         if last_frame == Some(frame) {
-            let wait = next_ns.saturating_sub(tai) as u64;
-            std::thread::sleep(Duration::from_nanos(wait.min(50_000_000)));
+            let next_ns = (frame as u128 + 1) * 1_000_000_000 / FPS as u128;
+            std::thread::sleep(Duration::from_nanos(next_ns.saturating_sub(tai) as u64));
             continue;
         }
         last_frame = Some(frame);
@@ -232,34 +242,42 @@ fn gen_loop() {
                 }
             };
         }
-        let (group, port, tc_on, cc_on, meta_on, text, caption) = {
+        let (group, port, tc_on, cc_on, meta_on, song, caption) = {
             let g = lock(gen());
-            (g.group.clone(), g.port, g.tc, g.cc, g.meta, g.text.clone(), g.caption.clone())
+            (g.group.clone(), g.port, g.tc, g.cc, g.meta, g.song.clone(), g.caption.clone())
         };
         let dest: Ipv4Addr = if wbs_common::dry_run() { Ipv4Addr::LOCALHOST } else { group.parse().unwrap_or(default_group()) };
-        // UTC time of day at the frame rate
-        let utc_ns = tai.saturating_sub((wbs_common::TAI_OFFSET_SEC * 1e9) as u128);
-        let today_ns = utc_ns % (86_400u128 * 1_000_000_000);
-        let tc = tc_of((today_ns * r.num as u128 / (r.den as u128 * 1_000_000_000)) as u64, r);
+        // TC100 UTC: the frame of the UTC day, as the TCG's generator counts it (the same TAI clock, less TAI - UTC)
+        let utc_ns = tai.saturating_sub(wbs_common::TAI_OFFSET_SEC as u128 * 1_000_000_000);
+        let n = ((utc_ns % (86_400u128 * 1_000_000_000)) * FPS as u128 / 1_000_000_000) as u64;
+        let tc = tc100(n);
         let mut pkts = Vec::new();
         if tc_on {
-            pkts.push(AncPacket { c: false, line: 9, hoffset: 0, stream: None, did: st2110_40::ATC_DID, sdid: st2110_40::ATC_SDID, udw: st2110_40::atc_udw(tc) });
+            let word = wbs_generators::ltc::word(&wbs_generators::ltc::RATES[6], tc);
+            pkts.push(AncPacket { c: false, line: 9, hoffset: 0, stream: None, did: st2110_40::ATC_DID, sdid: st2110_40::ATC_SDID, udw: st2110_40::atc_from_word(&word) });
         }
-        if cc_on {
+        // captions on every fourth frame: a 25 fps CDP (CEA-708 has no 100 fps)
+        if cc_on && frame.is_multiple_of(4) {
             if caps.queue.is_empty() && caps.last.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
                 caps.queue.extend(caption_burst(&caption));
                 caps.last = Some(Instant::now());
             }
             let pair = caps.queue.pop_front().unwrap_or([0, 0]);
-            pkts.push(AncPacket { c: false, line: 10, hoffset: 0, stream: None, did: st2110_40::CDP_DID, sdid: st2110_40::CDP_SDID, udw: st2110_40::cdp(r, cdp_seq, pair) });
+            pkts.push(AncPacket { c: false, line: 10, hoffset: 0, stream: None, did: st2110_40::CDP_DID, sdid: st2110_40::CDP_SDID, udw: st2110_40::cdp(cdp_rate, cdp_seq, pair) });
             cdp_seq = cdp_seq.wrapping_add(1);
         }
-        if meta_on && !text.is_empty() {
-            let mut b = text.as_bytes().to_vec();
-            b.truncate(255);
+        if meta_on && !song.is_empty() {
+            let mut b = song.into_bytes();
+            while b.len() > 255 {
+                b.pop();
+            }
+            // never a UTF-8 character cut in half
+            while !b.is_empty() && std::str::from_utf8(&b).is_err() {
+                b.pop();
+            }
             pkts.push(AncPacket { c: false, line: 11, hoffset: 0, stream: None, did: st2110_40::TEXT_DID, sdid: st2110_40::TEXT_SDID, udw: b });
         }
-        let ts = ((frame as u128 * 90_000 * r.den as u128 / r.num as u128) & 0xFFFF_FFFF) as u32;
+        let ts = ((frame as u128 * 90_000 / FPS as u128) & 0xFFFF_FFFF) as u32;
         let mut p = st2110_40::rtp_header(true, PT, seq, ts, ssrc).to_vec();
         p.extend_from_slice(&st2110_40::payload(esn, 0, &pkts));
         seq = seq.wrapping_add(1);
@@ -269,7 +287,7 @@ fn gen_loop() {
         let res = sock.as_ref().map(|s| s.send_to(&p, SocketAddrV4::new(dest, port)));
         let mut g = lock(gen());
         g.frames += 1;
-        g.last_tc = tc.to_string();
+        g.last_tc = tc100_text(&tc);
         match res {
             Some(Err(e)) => g.error = format!("send to {dest}:{port}: {e}"),
             _ => g.error.clear(),
@@ -292,12 +310,11 @@ fn out_socket() -> std::io::Result<UdpSocket> {
 fn gen_json() -> Value {
     let g = lock(gen());
     json!({
-        "enable": g.enable, "name": g.name, "text": g.text, "caption": g.caption, "rate": g.rate,
+        "enable": g.enable, "name": g.name, "caption": g.caption, "song": g.song, "rate": TC_NAME,
         "tc": g.tc, "cc": g.cc, "meta": g.meta, "group": g.group, "port": g.port,
         "frames": g.frames, "timecode": g.last_tc, "error": g.error,
         "dest": if wbs_common::dry_run() { format!("127.0.0.1:{}", g.port) } else { format!("{}:{}", g.group, g.port) },
         "up_s": g.started.map(|t| t.elapsed().as_secs()).unwrap_or(0),
-        "rates": rates().iter().map(|(k, _)| *k).collect::<Vec<_>>(),
     })
 }
 
@@ -308,21 +325,8 @@ fn gen_post(o: &Map<String, Value>) -> Result<(), String> {
     if let Some(v) = s("name") {
         g.name = v.trim().chars().take(64).collect();
     }
-    if let Some(v) = s("text") {
-        let mut t = v;
-        while t.len() > 255 {
-            t.pop();
-        }
-        g.text = t;
-    }
     if let Some(v) = s("caption") {
         g.caption = v.chars().take(32).collect();
-    }
-    if let Some(v) = s("rate") {
-        if !rates().iter().any(|(k, _)| *k == v) {
-            return Err(format!("rate is one of {}", rates().iter().map(|(k, _)| *k).collect::<Vec<_>>().join(" ")));
-        }
-        g.rate = v;
     }
     if let Some(v) = s("group") {
         let ip: Ipv4Addr = v.trim().parse().map_err(|_| format!("group {v}: not an IPv4 address"))?;
@@ -391,11 +395,13 @@ struct Rx {
     error: String,
     /// packets a second (last second)
     pps: f64,
+    /// the stream's frames a second (its SDP's exactframerate; TC100 when not said): the ATC's frame groups above 30
+    fps: u64,
 }
 
 fn rx() -> &'static Mutex<Rx> {
     static R: OnceLock<Mutex<Rx>> = OnceLock::new();
-    R.get_or_init(|| Mutex::new(Rx { group: default_group().to_string(), port: DEFAULT_PORT, ..Default::default() }))
+    R.get_or_init(|| Mutex::new(Rx { group: default_group().to_string(), port: DEFAULT_PORT, fps: FPS, ..Default::default() }))
 }
 
 /// Bumped whenever the receiver must (re)join.
@@ -428,6 +434,14 @@ pub fn sdp_dest(sdp: &str) -> Option<(Ipv4Addr, u16)> {
     Some((group?, port?))
 }
 
+/// An SDP's exactframerate, rounded to whole frames (30000/1001 → 30).
+pub fn sdp_fps(sdp: &str) -> Option<u64> {
+    let v = sdp.split("exactframerate=").nth(1)?.split([';', '\r', '\n', ' ']).next()?;
+    let (n, d) = v.split_once('/').unwrap_or((v, "1"));
+    let (n, d): (f64, f64) = (n.trim().parse().ok()?, d.trim().parse().ok()?);
+    (d > 0.0).then(|| (n / d).round() as u64)
+}
+
 fn rx_post(o: &Map<String, Value>) -> Result<(), String> {
     let mut r = lock(rx());
     let mut rejoin = false;
@@ -443,6 +457,7 @@ fn rx_post(o: &Map<String, Value>) -> Result<(), String> {
             r.src_name = s["name"].as_str().unwrap_or(src).to_string();
             r.group = g.to_string();
             r.port = p;
+            r.fps = sdp_fps(s["sdp"].as_str().unwrap_or_default()).unwrap_or(FPS);
         }
         rejoin = true;
     }
@@ -451,6 +466,7 @@ fn rx_post(o: &Map<String, Value>) -> Result<(), String> {
         r.group = ip.to_string();
         r.src.clear();
         r.src_name.clear();
+        r.fps = FPS;
         rejoin = true;
     }
     if let Some(p) = o.get("port").and_then(Value::as_u64) {
@@ -472,8 +488,8 @@ fn rx_post(o: &Map<String, Value>) -> Result<(), String> {
 }
 
 fn clear_counts(r: &mut Rx) {
-    let keep = (r.enable, r.src.clone(), r.src_name.clone(), r.group.clone(), r.port);
-    *r = Rx { enable: keep.0, src: keep.1, src_name: keep.2, group: keep.3, port: keep.4, ..Default::default() };
+    let keep = (r.enable, r.src.clone(), r.src_name.clone(), r.group.clone(), r.port, r.fps);
+    *r = Rx { enable: keep.0, src: keep.1, src_name: keep.2, group: keep.3, port: keep.4, fps: keep.5, ..Default::default() };
 }
 
 fn in_socket(group: Ipv4Addr, port: u16) -> std::io::Result<UdpSocket> {
@@ -580,7 +596,7 @@ fn take(b: &[u8], from: &str, now: f64) {
         match k {
             (st2110_40::ATC_DID, st2110_40::ATC_SDID) => {
                 if let Some(tc) = st2110_40::atc_read(&d.pkt.udw) {
-                    r.timecode = tc.to_string();
+                    r.timecode = atc_text(tc, st2110_40::atc_sub(&d.pkt.udw), r.fps);
                 }
             }
             (st2110_40::CDP_DID, st2110_40::CDP_SDID) => match st2110_40::cdp_read(&d.pkt.udw) {
@@ -600,6 +616,17 @@ fn take(b: &[u8], from: &str, now: f64) {
             _ => {}
         }
     }
+}
+
+/// The ATC as the stream counts it: above 30 fps the frame field holds the frame group (pairs at 50 / 60, quads at
+/// 100, as the TCG's LTC), the frame in it from bits 27 / 43.
+fn atc_text(tc: Tc, sub: u8, fps: u64) -> String {
+    let g = wbs_generators::ltc::group(fps) as u8;
+    if g <= 1 {
+        return tc.to_string();
+    }
+    let f = tc.f as u32 * g as u32 + (sub % g) as u32;
+    format!("{:02}:{:02}:{:02}{}{:02}", tc.h, tc.m, tc.s, if tc.df { ';' } else { ':' }, f)
 }
 
 /// CEA-608 field 1: control codes (0x10-0x1F first byte) end a row on a carriage return; characters build the row.
@@ -634,7 +661,7 @@ fn rx_json() -> Value {
         "packets": r.packets, "anc": r.anc, "pps": (r.pps * 10.0).round() / 10.0,
         "seq_gaps": r.seq_gaps, "parity_errors": r.parity_errors, "checksum_errors": r.checksum_errors,
         "truncated": r.truncated, "not_anc": r.not_anc, "cdp_bad": r.cdp_bad,
-        "from": r.from, "pt": r.pt,
+        "from": r.from, "pt": r.pt, "fps": r.fps,
         "age_s": if r.last_at > 0.0 { ((now - r.last_at) * 10.0).round() / 10.0 } else { -1.0 },
         "timecode": r.timecode, "caption": if r.captions_now.is_empty() { r.caption.clone() } else { r.captions_now.clone() },
         "text": r.text, "error": r.error,
@@ -676,7 +703,7 @@ fn save() {
         let g = lock(gen());
         let r = lock(rx());
         json!({
-            "gen": {"enable": g.enable, "name": g.name, "text": g.text, "caption": g.caption, "rate": g.rate,
+            "gen": {"enable": g.enable, "name": g.name, "caption": g.caption,
                     "tc": g.tc, "cc": g.cc, "meta": g.meta, "group": g.group, "port": g.port},
             "rx": {"enable": r.enable, "src": r.src, "src_name": r.src_name, "group": r.group, "port": r.port},
         })
@@ -705,6 +732,7 @@ pub fn start() {
     }
     let _ = std::thread::Builder::new().name("anc-gen".into()).spawn(gen_loop);
     let _ = std::thread::Builder::new().name("anc-rx".into()).spawn(rx_loop);
+    let _ = std::thread::Builder::new().name("anc-song".into()).spawn(song_loop);
     // the SAP announcement, again once Discovery listens (it waits a little before announcing anything)
     let _ = std::thread::Builder::new().name("anc-sap".into()).spawn(|| loop {
         announce();
@@ -727,6 +755,13 @@ mod tests {
     }
 
     #[test]
+    fn sdp_fps_reads_the_rate() {
+        assert_eq!(sdp_fps("a=fmtp:100 DID_SDID={0x60,0x60};exactframerate=100\r\n"), Some(100));
+        assert_eq!(sdp_fps("a=fmtp:100 exactframerate=30000/1001\r\n"), Some(30));
+        assert_eq!(atc_text(Tc { h: 1, m: 2, s: 3, f: 21, df: false }, 3, 100), "01:02:03:87");
+    }
+
+    #[test]
     fn sdp_dest_reads_the_media_group() {
         let sdp = "v=0\r\nc=IN IP4 239.1.1.1/32\r\nm=video 5040 RTP/AVP 100\r\nc=IN IP4 239.40.9.1/32\r\n";
         assert_eq!(sdp_dest(sdp), Some(("239.40.9.1".parse().unwrap(), 5040)));
@@ -745,16 +780,16 @@ mod tests {
     #[test]
     fn generator_frame_received() {
         // what the generator writes for a frame, read back by the receiver
-        let r = Rate { num: 25, den: 1 };
-        let tc = tc_of(90_000, r);
+        let tc = tc100(100 * 3600 + 87);
+        let word = wbs_generators::ltc::word(&wbs_generators::ltc::RATES[6], tc);
         let pkts = vec![
-            AncPacket { c: false, line: 9, hoffset: 0, stream: None, did: 0x60, sdid: 0x60, udw: st2110_40::atc_udw(tc) },
+            AncPacket { c: false, line: 9, hoffset: 0, stream: None, did: 0x60, sdid: 0x60, udw: st2110_40::atc_from_word(&word) },
             AncPacket { c: false, line: 11, hoffset: 0, stream: None, did: 0x50, sdid: 0x01, udw: b"META".to_vec() },
         ];
         let mut p = st2110_40::rtp_header(true, PT, 1, 0, 1).to_vec();
         p.extend_from_slice(&st2110_40::payload(0, 0, &pkts));
         take(&p, "10.0.0.1:5040", 1.0);
         let r = lock(rx());
-        assert_eq!((r.timecode.as_str(), r.text.as_str(), r.checksum_errors), ("01:00:00:00", "META", 0));
+        assert_eq!((r.timecode.as_str(), r.text.as_str(), r.checksum_errors), ("01:00:00:87", "META", 0));
     }
 }

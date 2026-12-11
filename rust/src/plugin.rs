@@ -34,7 +34,7 @@ pub fn params() -> Vec<wbs_plugin::params::Param> {
     const A: &str = "/api/anc";
     vec![
         Param::boolean(M, "anc/gen/enable", "ADG-40 · SEND").read(A, "/gen/enable").write(A, r#"{"gen": {"enable": $v}}"#).on_air(),
-        Param::text(M, "anc/gen/text", "ADG-40 · METADATA").read(A, "/gen/text").write(A, r#"{"gen": {"text": $v}}"#).on_air(),
+        Param::boolean(M, "anc/gen/meta", "ADG-40 · META (the song)").read(A, "/gen/meta").write(A, r#"{"gen": {"meta": $v}}"#),
         Param::text(M, "anc/gen/caption", "ADG-40 · CAPTION").read(A, "/gen/caption").write(A, r#"{"gen": {"caption": $v}}"#).on_air(),
         Param::boolean(M, "anc/rx/enable", "ADR-40 · RECEIVE").read(A, "/rx/enable").write(A, r#"{"rx": {"enable": $v}}"#),
         Param::text(M, "anc/rx/src", "ADR-40 · SOURCE").read(A, "/rx/src").write(A, r#"{"rx": {"src": $v}}"#),

@@ -323,6 +323,26 @@ pub fn atc_udw(tc: Tc) -> Vec<u8> {
         .collect()
 }
 
+/// ATC from an LTC word as the TCG writes it (bits 0-63 a nibble a UDW, DBB1 ATC_LTC): the high rates' frame groups
+/// (bits 27, 43) ride along as they do in the LTC.
+pub fn atc_from_word(bits: &[bool; 80]) -> Vec<u8> {
+    let dbb1: u8 = 0x01;
+    (0..16)
+        .map(|i| {
+            let n = (0..4).fold(0u8, |a, b| a | (u8::from(bits[i * 4 + b]) << b));
+            (n << 4) | if i < 8 { ((dbb1 >> i) & 1) << 3 } else { 0 }
+        })
+        .collect()
+}
+
+/// The frame in its group at the high rates: bit 27 (1) and bit 43 (2) of the word.
+pub fn atc_sub(udw: &[u8]) -> u8 {
+    if udw.len() < 16 {
+        return 0;
+    }
+    ((udw[6] >> 7) & 1) | (((udw[10] >> 7) & 1) << 1)
+}
+
 pub fn atc_read(udw: &[u8]) -> Option<Tc> {
     if udw.len() < 16 {
         return None;
@@ -483,5 +503,20 @@ mod tests {
         assert_eq!(c[2] as usize, c.len());
         assert_eq!(c.iter().fold(0u8, |a, b| a.wrapping_add(*b)), 0);
         assert_eq!(cdp_read(&c), Some((513, true, vec![[b'H', b'I']])));
+    }
+}
+
+#[cfg(test)]
+mod atc_word_tests {
+    use super::*;
+
+    #[test]
+    fn tc100_word_reads_back() {
+        let r = &wbs_generators::ltc::RATES[6];
+        // frame 87 at 100: quad 21, third in it (sub 3)
+        let tc = wbs_generators::ltc::Tc { h: 13, m: 45, s: 7, f: 87 };
+        let u = atc_from_word(&wbs_generators::ltc::word(r, tc));
+        let t = atc_read(&u).unwrap();
+        assert_eq!((t.h, t.m, t.s, t.f, atc_sub(&u)), (13, 45, 7, 21, 3));
     }
 }
