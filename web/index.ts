@@ -18,14 +18,16 @@
  */
 
 import { registerApiHover, type ApiTarget } from '../../src/app/api-hover';
-import { dotName } from '../../src/views/xtm/lib/dot-name';
+import { dotName, twoLines } from '../../src/views/xtm/lib/dot-name';
 import { openDotMenu, dotMenuOpenFrom, closeDotMenu, type DotChoice } from '../../src/views/xtm/lib/dot-select';
 import { openDotKeyboard } from '../../src/views/xtm/lib/dot-keyboard';
 import { anc } from './anc';
 
 const esc = (v: unknown): string =>
   String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
-const COLS = 11;
+const COLS = 16;
+/** a caption or the metadata: two rows of the screen */
+const two = (text: string): string => `<span class="anc-two">${twoLines(text, COLS).map((t) => dotName(t || ' ', COLS, '', 'yellow')).join('')}</span>`;
 /** the receiver's own generator, as a source */
 const OWN = '@own';
 
@@ -38,7 +40,7 @@ function genHtml(): string {
   const idle = on ? '' : ' ir-idle';
   const live = on && g.enable && !g.error;
   const tc = !on ? 'NO TAP' : g.enable && g.tc ? g.timecode || '--:--:--:--' : 'OFF';
-  return `<section class="wbs-mod ir-mod anc-mod anc-gen" data-rack-units="1" aria-label="ADG-40 ANC generator">
+  return `<section class="wbs-mod ir-mod anc-mod anc-gen" data-rack-units="2" style="--rack-units:2" aria-label="ADG-40 ANC generator">
     <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span>ADG-40</span></div>
     <div class="wbs-mod-does">ANC GENERATOR</div>
     <div class="wbs-mod-grp${idle}">
@@ -55,10 +57,10 @@ function genHtml(): string {
     </div></div>
     <div class="wbs-mod-grp${idle}" data-title="TIMECODE">${dotName(tc, COLS, '', live && g.tc ? 'green' : 'red')}</div>
     <div class="wbs-mod-grp${idle}" data-title="CAPTION">
-      <span class="anc-screen" data-anc-edit="caption" role="button" tabindex="0" title="${esc(`${g.caption}: click to type the caption`)}">${dotName(g.caption || 'NONE', COLS, '', 'yellow')}</span>
+      <span class="anc-screen" data-anc-edit="caption" role="button" tabindex="0" title="${esc(`${g.caption}: click to type the caption`)}">${two(g.caption || 'NONE')}</span>
     </div>
     <div class="wbs-mod-grp${idle}" data-title="METADATA">
-      <span class="anc-screen" data-anc-edit="text" role="button" tabindex="0" title="${esc(`${g.text}: click to type the metadata`)}">${dotName(g.text || 'NONE', COLS, '', 'yellow')}</span>
+      <span class="anc-screen" data-anc-edit="text" role="button" tabindex="0" title="${esc(`${g.text}: click to type the metadata`)}">${two(g.text || 'NONE')}</span>
     </div>
   </section>`;
 }
@@ -75,7 +77,7 @@ function rxHtml(): string {
     return `<div class="anc-did" title="${esc(`DID ${d.did} SDID ${d.sdid}: ${d.name}, line ${d.line}, ${d.count} packets`)}"><i class="anc-lamp${lit ? ' lit' : ''}"></i>${dotName(`${d.did.slice(2)}${d.sdid.slice(2)} ${d.name}`, COLS, '', lit ? 'green' : 'red')}</div>`;
   }).join('');
   const err = (n: number, label: string, title: string) => `<span class="anc-err${n ? ' bad' : ''}" title="${esc(`${title}: ${n}`)}"><i class="anc-lamp${n ? ' bad' : ''}"></i>${label}</span>`;
-  return `<section class="wbs-mod ir-mod anc-mod anc-rx" data-rack-units="1" aria-label="ADR-40 ANC receiver">
+  return `<section class="wbs-mod ir-mod anc-mod anc-rx" data-rack-units="2" style="--rack-units:2" aria-label="ADR-40 ANC receiver">
     <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span>ADR-40</span></div>
     <div class="wbs-mod-does">ANC RECEIVER</div>
     <div class="wbs-mod-grp${idle}" data-title="SOURCE">
@@ -86,8 +88,8 @@ function rxHtml(): string {
         ${key(r.enable, 'data-anc-rx="enable"', 'RECEIVE', r.enable ? 'Receiving: press to leave the stream' : 'Join the stream and read its ancillary data')}</div>
     </div>
     <div class="wbs-mod-grp${idle}" data-title="TIMECODE">${dotName(r.timecode || '--:--:--:--', COLS, '', coming && r.timecode ? 'green' : 'red')}</div>
-    <div class="wbs-mod-grp${idle}" data-title="CAPTION">${dotName(r.caption || ' ', COLS, '', 'yellow')}</div>
-    <div class="wbs-mod-grp${idle}" data-title="METADATA">${dotName(r.text || ' ', COLS, '', 'yellow')}</div>
+    <div class="wbs-mod-grp${idle}" data-title="CAPTION">${two(r.caption)}</div>
+    <div class="wbs-mod-grp${idle}" data-title="METADATA">${two(r.text)}</div>
     <div class="wbs-mod-grp anc-dids${idle}" data-title="DID SDID">${dids || dotName('NONE', COLS, '', 'red')}</div>
     <div class="wbs-mod-grp${idle}" data-title="ERRORS"><div class="anc-errs" data-anc-clear role="button" tabindex="0" title="Sequence gaps, parity and checksum errors: click to clear">
       ${err(r.seq_gaps, 'SEQ', 'RTP sequence gaps')}${err(r.parity_errors, 'PAR', 'parity errors (10-bit words)')}${err(r.checksum_errors + r.cdp_bad + r.truncated, 'SUM', 'checksum errors, bad CDPs, short payloads')}

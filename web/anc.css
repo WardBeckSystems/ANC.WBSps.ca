@@ -14,3 +14,4 @@
 .anc-errs { display: flex; justify-content: space-between; gap: 4px; cursor: pointer; }
 .anc-err { display: inline-flex; align-items: center; gap: 3px; font: 800 0.55rem 'Helvetica Neue', Helvetica, Arial, sans-serif; letter-spacing: 0.04em; color: var(--wbs-ink, #e6eaee); opacity: 0.75; }
 .anc-err.bad { opacity: 1; color: #fca5a5; }
+.anc-two { display: flex; flex-direction: column; gap: 2px; }
