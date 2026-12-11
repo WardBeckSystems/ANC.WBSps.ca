@@ -5,10 +5,10 @@
  *
  * ADG-40, the generator
  *   SEND       sends one ST 2110-40 packet a frame (lit: sending), announced over SAP
- *   RATE       the frame rate (a click lists them)
- *   TC CC META what it carries: ATC timecode, CEA-608 captions, the metadata text
- *   TIMECODE   what it sends now (UTC time of day)
- *   CAPTION    the caption, METADATA the text: click to type (the dot keyboard)
+ *   TC CC META what it carries: ATC timecode, CEA-608 captions, the song as metadata
+ *   TC100 UTC  the timecode, always the TCG's (user, 2026-12-11: "this should always be the UTC 100 from the tcg")
+ *   CAPTION    the caption: click to type (the dot keyboard)
+ *   SONG       the metadata: the song playing (user, 2026-12-11: "the meta data should be the song name")
  * ADR-40, the receiver
  *   SOURCE     the stream it takes: an ST 2110-40 stream Discovery heard, or this Tap's own ADG-40 (a click lists them)
  *   RECEIVE    joins it; the lamp green while packets come, red on errors
@@ -47,21 +47,16 @@ function genHtml(): string {
       <div class="anc-row"><i class="anc-lamp${live ? ' lit' : g.error ? ' bad' : ''}" title="${esc(g.error || (live ? `sending to ${g.dest}` : 'not sending'))}"></i>
         ${key(g.enable, 'data-anc-gen="enable"', 'SEND', g.enable ? `Sending ST 2110-40 to ${g.dest}, ${g.frames} frames: press to stop` : 'Send ST 2110-40 ancillary data, one packet a frame, announced over SAP')}</div>
     </div>
-    <div class="wbs-mod-grp${idle}" data-title="RATE">
-      <span class="anc-screen" data-anc-rate role="button" tabindex="0" title="${esc(`${g.rate} frames a second: click to change`)}">${dotName(g.rate, COLS, '', 'red')}</span>
-    </div>
     <div class="wbs-mod-grp${idle}"><div class="wbs-keys" style="--wbs-keys:3">
       ${key(g.tc, 'data-anc-gen="tc"', 'TC', 'ATC timecode (ST 12-2, DID 60 / 60, line 9)')}
       ${key(g.cc, 'data-anc-gen="cc"', 'CC', 'CEA-608 captions in a CEA-708 CDP (DID 61 / 01, line 10)')}
-      ${key(g.meta, 'data-anc-gen="meta"', 'META', 'The metadata text (DID 50 / 01, line 11)')}
+      ${key(g.meta, 'data-anc-gen="meta"', 'META', 'The song playing as metadata (DID 50 / 01, line 11)')}
     </div></div>
-    <div class="wbs-mod-grp${idle}" data-title="TIMECODE">${dotName(tc, COLS, '', live && g.tc ? 'green' : 'red')}</div>
+    <div class="wbs-mod-grp${idle}" data-title="TC100 UTC" title="TC100 UTC, the TCG's: ATC (DID 60 / 60, line 9), 100 packets a second">${dotName(tc, COLS, '', live && g.tc ? 'green' : 'red')}</div>
     <div class="wbs-mod-grp${idle}" data-title="CAPTION">
       <span class="anc-screen" data-anc-edit="caption" role="button" tabindex="0" title="${esc(`${g.caption}: click to type the caption`)}">${two(g.caption || 'NONE')}</span>
     </div>
-    <div class="wbs-mod-grp${idle}" data-title="METADATA">
-      <span class="anc-screen" data-anc-edit="text" role="button" tabindex="0" title="${esc(`${g.text}: click to type the metadata`)}">${two(g.text || 'NONE')}</span>
-    </div>
+    <div class="wbs-mod-grp${idle}" data-title="SONG" title="${esc(g.song ? `${g.song}: the song playing, sent as metadata` : 'No song playing: no metadata sent')}">${two(g.song || 'NO SONG')}</div>
   </section>`;
 }
 
@@ -129,21 +124,9 @@ export class AncView {
     if (gk) { anc.set({ gen: { [gk]: !g[gk] } }); return; }
     if (t.closest('[data-anc-rx="enable"]')) { anc.set({ rx: { enable: !anc.a.rx.enable } }); return; }
     if (t.closest('[data-anc-clear]')) { anc.set({ rx: { clear: true } }); return; }
-    const rate = t.closest<HTMLElement>('[data-anc-rate]');
-    if (rate) {
-      e.preventDefault();
-      if (dotMenuOpenFrom(rate)) { closeDotMenu(); return; }
-      const choices: DotChoice[] = (g.rates.length ? g.rates : [g.rate]).map((r) => ({ value: r, label: r }));
-      openDotMenu(rate, choices, g.rate, (v) => anc.set({ gen: { rate: v } }), undefined, 'ADG-40 rate');
-      return;
-    }
     const edit = t.closest<HTMLElement>('[data-anc-edit]');
     if (edit) {
-      const k = edit.dataset.ancEdit as 'caption' | 'text';
-      openDotKeyboard({
-        title: k === 'caption' ? 'ADG-40 CAPTION' : 'ADG-40 METADATA', value: g[k], max: k === 'caption' ? 32 : 64,
-        done: (v) => anc.set({ gen: { [k]: v } }),
-      });
+      openDotKeyboard({ title: 'ADG-40 CAPTION', value: g.caption, max: 32, done: (v) => anc.set({ gen: { caption: v } }) });
       return;
     }
     const src = t.closest<HTMLElement>('[data-anc-src]');
@@ -167,12 +150,11 @@ export class AncView {
     const h = el as HTMLElement;
     const g = anc.a.gen, r = anc.a.rx;
     const gen = 'ADG-40 ANC generator', rxm = 'ADR-40 ANC receiver';
-    const gdoes = 'SMPTE ST 2110-40 ancillary data out: ATC timecode, CEA-608 captions, metadata text';
+    const gdoes = 'SMPTE ST 2110-40 ancillary data out: TC100 UTC timecode (the TCG\'s), CEA-608 captions, the song as metadata';
     const rdoes = 'SMPTE ST 2110-40 ancillary data in: what each DID / SDID carries, and its errors';
     const gk = h.dataset?.ancGen;
     if (gk) return { module: gen, does: gdoes, control: gk.toUpperCase(), value: String(g[gk as 'enable']), range: 'true | false', method: 'POST', path: '/api/anc', body: { gen: { [gk]: !g[gk as 'enable'] } }, read: `/api/anc → .gen.${gk}` };
-    if (h.dataset?.ancRate !== undefined) return { module: gen, does: gdoes, control: 'RATE', value: g.rate, range: g.rates.join(' | '), method: 'POST', path: '/api/anc', body: { gen: { rate: g.rate } }, read: '/api/anc → .gen.rate' };
-    if (h.dataset?.ancEdit) { const k = h.dataset.ancEdit; return { module: gen, does: gdoes, control: k.toUpperCase(), value: g[k as 'text'], range: k === 'caption' ? 'up to 32 characters' : 'up to 255 bytes', method: 'POST', path: '/api/anc', body: { gen: { [k]: g[k as 'text'] } }, read: `/api/anc → .gen.${k}` }; }
+    if (h.dataset?.ancEdit) return { module: gen, does: gdoes, control: 'CAPTION', value: g.caption, range: 'up to 32 characters', method: 'POST', path: '/api/anc', body: { gen: { caption: g.caption } }, read: '/api/anc → .gen.caption' };
     if (h.dataset?.ancRx === 'enable') return { module: rxm, does: rdoes, control: 'RECEIVE', value: String(r.enable), range: 'true | false', method: 'POST', path: '/api/anc', body: { rx: { enable: !r.enable } }, read: '/api/anc → .rx.enable' };
     if (h.dataset?.ancSrc !== undefined) return { module: rxm, does: rdoes, control: 'SOURCE', value: r.src || `${r.group}:${r.port}`, range: 'a Discovery key (.sources), or group + port', method: 'POST', path: '/api/anc', body: { rx: { src: r.src || '<key>' } }, read: '/api/anc → .rx.src' };
     return null;

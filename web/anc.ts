@@ -9,12 +9,12 @@ import { ShownTimer } from '../../src/modules/visible-loop';
 const DAEMON = 'http://localhost:8467';
 
 export interface AncGen {
-  enable: boolean; name: string; text: string; caption: string; rate: string; tc: boolean; cc: boolean; meta: boolean;
-  group: string; port: number; frames: number; timecode: string; error: string; dest: string; rates: string[];
+  enable: boolean; name: string; caption: string; song: string; rate: string; tc: boolean; cc: boolean; meta: boolean;
+  group: string; port: number; frames: number; timecode: string; error: string; dest: string;
 }
 export interface AncDid { did: string; sdid: string; name: string; count: number; line: number; age_s: number }
 export interface AncRx {
-  enable: boolean; src: string; src_name: string; group: string; port: number; packets: number; anc: number; pps: number;
+  enable: boolean; src: string; src_name: string; group: string; port: number; fps: number; packets: number; anc: number; pps: number;
   seq_gaps: number; parity_errors: number; checksum_errors: number; truncated: number; not_anc: number; cdp_bad: number;
   from: string; pt: number; age_s: number; timecode: string; caption: string; text: string; error: string; dids: AncDid[];
 }
@@ -22,8 +22,8 @@ export interface AncSource { key: string; name: string; protocol: string }
 export interface Anc { gen: AncGen; rx: AncRx; sources: AncSource[] }
 
 export const fresh = (): Anc => ({
-  gen: { enable: false, name: '', text: '', caption: '', rate: '29.97', tc: true, cc: true, meta: true, group: '', port: 5040, frames: 0, timecode: '', error: '', dest: '', rates: [] },
-  rx: { enable: false, src: '', src_name: '', group: '', port: 5040, packets: 0, anc: 0, pps: 0, seq_gaps: 0, parity_errors: 0, checksum_errors: 0, truncated: 0, not_anc: 0, cdp_bad: 0, from: '', pt: 0, age_s: -1, timecode: '', caption: '', text: '', error: '', dids: [] },
+  gen: { enable: false, name: '', caption: '', song: '', rate: 'TC100 UTC', tc: true, cc: true, meta: true, group: '', port: 5040, frames: 0, timecode: '', error: '', dest: '' },
+  rx: { enable: false, src: '', src_name: '', group: '', port: 5040, fps: 100, packets: 0, anc: 0, pps: 0, seq_gaps: 0, parity_errors: 0, checksum_errors: 0, truncated: 0, not_anc: 0, cdp_bad: 0, from: '', pt: 0, age_s: -1, timecode: '', caption: '', text: '', error: '', dids: [] },
   sources: [],
 });
 
