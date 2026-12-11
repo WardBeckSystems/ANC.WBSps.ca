@@ -1,0 +1,178 @@
+/*! Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). */
+/**
+ * The ANC rack (MOIP → ANC; user, 2026-12-11: "an AnC data receiver module … and an anc data generator that
+ * generates a meta data payload over SMPTE ST 2110-40 payloads … make two new modules").
+ *
+ * ADG-40, the generator
+ *   SEND       sends one ST 2110-40 packet a frame (lit: sending), announced over SAP
+ *   RATE       the frame rate (a click lists them)
+ *   TC CC META what it carries: ATC timecode, CEA-608 captions, the metadata text
+ *   TIMECODE   what it sends now (UTC time of day)
+ *   CAPTION    the caption, METADATA the text: click to type (the dot keyboard)
+ * ADR-40, the receiver
+ *   SOURCE     the stream it takes: an ST 2110-40 stream Discovery heard, or this Tap's own ADG-40 (a click lists them)
+ *   RECEIVE    joins it; the lamp green while packets come, red on errors
+ *   TIMECODE · CAPTION · METADATA   what came
+ *   DIDs       every DID / SDID heard, its lamp lit while it comes, its count
+ *   SEQ PAR SUM  sequence gaps, parity and checksum errors
+ */
+
+import { registerApiHover, type ApiTarget } from '../../src/app/api-hover';
+import { dotName } from '../../src/views/xtm/lib/dot-name';
+import { openDotMenu, dotMenuOpenFrom, closeDotMenu, type DotChoice } from '../../src/views/xtm/lib/dot-select';
+import { openDotKeyboard } from '../../src/views/xtm/lib/dot-keyboard';
+import { anc } from './anc';
+
+const esc = (v: unknown): string =>
+  String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+const COLS = 11;
+/** the receiver's own generator, as a source */
+const OWN = '@own';
+
+function key(on: boolean, data: string, label: string, title: string, disabled = false): string {
+  return `<button type="button" class="wbs-key${on ? ' active' : ''}" ${data} aria-pressed="${on}" title="${esc(title)}"${disabled ? ' disabled' : ''}>${label}</button>`;
+}
+
+function genHtml(): string {
+  const g = anc.a.gen, on = anc.online;
+  const idle = on ? '' : ' ir-idle';
+  const live = on && g.enable && !g.error;
+  const tc = !on ? 'NO TAP' : g.enable && g.tc ? g.timecode || '--:--:--:--' : 'OFF';
+  return `<section class="wbs-mod ir-mod anc-mod anc-gen" data-rack-units="1" aria-label="ADG-40 ANC generator">
+    <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span>ADG-40</span></div>
+    <div class="wbs-mod-does">ANC GENERATOR</div>
+    <div class="wbs-mod-grp${idle}">
+      <div class="anc-row"><i class="anc-lamp${live ? ' lit' : g.error ? ' bad' : ''}" title="${esc(g.error || (live ? `sending to ${g.dest}` : 'not sending'))}"></i>
+        ${key(g.enable, 'data-anc-gen="enable"', 'SEND', g.enable ? `Sending ST 2110-40 to ${g.dest}, ${g.frames} frames: press to stop` : 'Send ST 2110-40 ancillary data, one packet a frame, announced over SAP')}</div>
+    </div>
+    <div class="wbs-mod-grp${idle}" data-title="RATE">
+      <span class="anc-screen" data-anc-rate role="button" tabindex="0" title="${esc(`${g.rate} frames a second: click to change`)}">${dotName(g.rate, COLS, '', 'red')}</span>
+    </div>
+    <div class="wbs-mod-grp${idle}"><div class="wbs-keys" style="--wbs-keys:3">
+      ${key(g.tc, 'data-anc-gen="tc"', 'TC', 'ATC timecode (ST 12-2, DID 60 / 60, line 9)')}
+      ${key(g.cc, 'data-anc-gen="cc"', 'CC', 'CEA-608 captions in a CEA-708 CDP (DID 61 / 01, line 10)')}
+      ${key(g.meta, 'data-anc-gen="meta"', 'META', 'The metadata text (DID 50 / 01, line 11)')}
+    </div></div>
+    <div class="wbs-mod-grp${idle}" data-title="TIMECODE">${dotName(tc, COLS, '', live && g.tc ? 'green' : 'red')}</div>
+    <div class="wbs-mod-grp${idle}" data-title="CAPTION">
+      <span class="anc-screen" data-anc-edit="caption" role="button" tabindex="0" title="${esc(`${g.caption}: click to type the caption`)}">${dotName(g.caption || 'NONE', COLS, '', 'yellow')}</span>
+    </div>
+    <div class="wbs-mod-grp${idle}" data-title="METADATA">
+      <span class="anc-screen" data-anc-edit="text" role="button" tabindex="0" title="${esc(`${g.text}: click to type the metadata`)}">${dotName(g.text || 'NONE', COLS, '', 'yellow')}</span>
+    </div>
+  </section>`;
+}
+
+function rxHtml(): string {
+  const r = anc.a.rx, on = anc.online;
+  const idle = on ? '' : ' ir-idle';
+  const coming = on && r.enable && r.age_s >= 0 && r.age_s < 1.5;
+  const errors = r.seq_gaps + r.parity_errors + r.checksum_errors + r.truncated + r.cdp_bad;
+  const srcName = !on ? 'NO TAP' : r.src ? r.src_name || r.src : isOwn() ? 'ADG-40' : r.group ? `${r.group}` : 'NO SOURCE';
+  const lampTitle = !r.enable ? 'not receiving' : coming ? `${r.pps} packets a second from ${r.from} (PT ${r.pt})${errors ? `, ${errors} errors` : ''}` : r.error || `nothing from ${r.group}:${r.port}`;
+  const dids = r.dids.map((d) => {
+    const lit = d.age_s >= 0 && d.age_s < 1.5;
+    return `<div class="anc-did" title="${esc(`DID ${d.did} SDID ${d.sdid}: ${d.name}, line ${d.line}, ${d.count} packets`)}"><i class="anc-lamp${lit ? ' lit' : ''}"></i>${dotName(`${d.did.slice(2)}${d.sdid.slice(2)} ${d.name}`, COLS, '', lit ? 'green' : 'red')}</div>`;
+  }).join('');
+  const err = (n: number, label: string, title: string) => `<span class="anc-err${n ? ' bad' : ''}" title="${esc(`${title}: ${n}`)}"><i class="anc-lamp${n ? ' bad' : ''}"></i>${label}</span>`;
+  return `<section class="wbs-mod ir-mod anc-mod anc-rx" data-rack-units="1" aria-label="ADR-40 ANC receiver">
+    <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span>ADR-40</span></div>
+    <div class="wbs-mod-does">ANC RECEIVER</div>
+    <div class="wbs-mod-grp${idle}" data-title="SOURCE">
+      <span class="anc-screen" data-anc-src role="button" tabindex="0" title="${esc(`${srcName} (${r.group}:${r.port}): click to pick an ST 2110-40 stream`)}">${dotName(srcName, COLS, '', coming ? 'green' : 'red')}</span>
+    </div>
+    <div class="wbs-mod-grp${idle}">
+      <div class="anc-row"><i class="anc-lamp${coming ? (errors ? ' bad' : ' lit') : ''}" title="${esc(lampTitle)}"></i>
+        ${key(r.enable, 'data-anc-rx="enable"', 'RECEIVE', r.enable ? 'Receiving: press to leave the stream' : 'Join the stream and read its ancillary data')}</div>
+    </div>
+    <div class="wbs-mod-grp${idle}" data-title="TIMECODE">${dotName(r.timecode || '--:--:--:--', COLS, '', coming && r.timecode ? 'green' : 'red')}</div>
+    <div class="wbs-mod-grp${idle}" data-title="CAPTION">${dotName(r.caption || ' ', COLS, '', 'yellow')}</div>
+    <div class="wbs-mod-grp${idle}" data-title="METADATA">${dotName(r.text || ' ', COLS, '', 'yellow')}</div>
+    <div class="wbs-mod-grp anc-dids${idle}" data-title="DID SDID">${dids || dotName('NONE', COLS, '', 'red')}</div>
+    <div class="wbs-mod-grp${idle}" data-title="ERRORS"><div class="anc-errs" data-anc-clear role="button" tabindex="0" title="Sequence gaps, parity and checksum errors: click to clear">
+      ${err(r.seq_gaps, 'SEQ', 'RTP sequence gaps')}${err(r.parity_errors, 'PAR', 'parity errors (10-bit words)')}${err(r.checksum_errors + r.cdp_bad + r.truncated, 'SUM', 'checksum errors, bad CDPs, short payloads')}
+    </div></div>
+  </section>`;
+}
+
+/** Is the receiver on this Tap's own generator? */
+function isOwn(): boolean {
+  const { gen, rx } = anc.a;
+  return !rx.src && ((rx.group === gen.group && rx.port === gen.port) || (rx.group === '127.0.0.1' && rx.port === gen.port));
+}
+
+export class AncView {
+  constructor(private el: HTMLElement) {}
+
+  build(): this {
+    anc.onChange(() => this.render());
+    anc.watch(this.el);
+    this.render();
+    this.el.addEventListener('click', (e) => this.click(e));
+    this.el.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && (e.target as HTMLElement).matches('[role="button"]')) this.click(e); });
+    registerApiHover((el) => this.apiOf(el));
+    return this;
+  }
+
+  private render(): void {
+    if (document.querySelector('.dm-menu, .dm-kbd')) return;
+    this.el.innerHTML = `<div class="wbs-bay ir-bay anc-bay">${genHtml()}${rxHtml()}</div>`;
+  }
+
+  private click(e: Event): void {
+    if (!anc.online) return;
+    const t = e.target as HTMLElement;
+    const g = anc.a.gen;
+    const gk = t.closest<HTMLElement>('[data-anc-gen]')?.dataset.ancGen as 'enable' | 'tc' | 'cc' | 'meta' | undefined;
+    if (gk) { anc.set({ gen: { [gk]: !g[gk] } }); return; }
+    if (t.closest('[data-anc-rx="enable"]')) { anc.set({ rx: { enable: !anc.a.rx.enable } }); return; }
+    if (t.closest('[data-anc-clear]')) { anc.set({ rx: { clear: true } }); return; }
+    const rate = t.closest<HTMLElement>('[data-anc-rate]');
+    if (rate) {
+      e.preventDefault();
+      if (dotMenuOpenFrom(rate)) { closeDotMenu(); return; }
+      const choices: DotChoice[] = (g.rates.length ? g.rates : [g.rate]).map((r) => ({ value: r, label: r }));
+      openDotMenu(rate, choices, g.rate, (v) => anc.set({ gen: { rate: v } }), undefined, 'ADG-40 rate');
+      return;
+    }
+    const edit = t.closest<HTMLElement>('[data-anc-edit]');
+    if (edit) {
+      const k = edit.dataset.ancEdit as 'caption' | 'text';
+      openDotKeyboard({
+        title: k === 'caption' ? 'ADG-40 CAPTION' : 'ADG-40 METADATA', value: g[k], max: k === 'caption' ? 32 : 64,
+        done: (v) => anc.set({ gen: { [k]: v } }),
+      });
+      return;
+    }
+    const src = t.closest<HTMLElement>('[data-anc-src]');
+    if (src) {
+      e.preventDefault();
+      if (dotMenuOpenFrom(src)) { closeDotMenu(); return; }
+      const r = anc.a.rx;
+      const choices: DotChoice[] = [
+        { value: OWN, label: 'ADG-40 (THIS TAP)', title: `${g.group}:${g.port}` },
+        ...anc.a.sources.map((s) => ({ value: s.key, label: s.name, title: `${s.protocol} · ${s.key}` })),
+      ];
+      openDotMenu(src, choices, r.src || (isOwn() ? OWN : ''), (v) => {
+        if (v === OWN) anc.set({ rx: { group: g.group, port: g.port, enable: true } });
+        else anc.set({ rx: { src: v, enable: true } });
+      }, undefined, 'ADR-40 source');
+    }
+  }
+
+  private apiOf(el: Element): ApiTarget | null {
+    if (!this.el.contains(el)) return null;
+    const h = el as HTMLElement;
+    const g = anc.a.gen, r = anc.a.rx;
+    const gen = 'ADG-40 ANC generator', rxm = 'ADR-40 ANC receiver';
+    const gdoes = 'SMPTE ST 2110-40 ancillary data out: ATC timecode, CEA-608 captions, metadata text';
+    const rdoes = 'SMPTE ST 2110-40 ancillary data in: what each DID / SDID carries, and its errors';
+    const gk = h.dataset?.ancGen;
+    if (gk) return { module: gen, does: gdoes, control: gk.toUpperCase(), value: String(g[gk as 'enable']), range: 'true | false', method: 'POST', path: '/api/anc', body: { gen: { [gk]: !g[gk as 'enable'] } }, read: `/api/anc → .gen.${gk}` };
+    if (h.dataset?.ancRate !== undefined) return { module: gen, does: gdoes, control: 'RATE', value: g.rate, range: g.rates.join(' | '), method: 'POST', path: '/api/anc', body: { gen: { rate: g.rate } }, read: '/api/anc → .gen.rate' };
+    if (h.dataset?.ancEdit) { const k = h.dataset.ancEdit; return { module: gen, does: gdoes, control: k.toUpperCase(), value: g[k as 'text'], range: k === 'caption' ? 'up to 32 characters' : 'up to 255 bytes', method: 'POST', path: '/api/anc', body: { gen: { [k]: g[k as 'text'] } }, read: `/api/anc → .gen.${k}` }; }
+    if (h.dataset?.ancRx === 'enable') return { module: rxm, does: rdoes, control: 'RECEIVE', value: String(r.enable), range: 'true | false', method: 'POST', path: '/api/anc', body: { rx: { enable: !r.enable } }, read: '/api/anc → .rx.enable' };
+    if (h.dataset?.ancSrc !== undefined) return { module: rxm, does: rdoes, control: 'SOURCE', value: r.src || `${r.group}:${r.port}`, range: 'a Discovery key (.sources), or group + port', method: 'POST', path: '/api/anc', body: { rx: { src: r.src || '<key>' } }, read: '/api/anc → .rx.src' };
+    return null;
+  }
+}

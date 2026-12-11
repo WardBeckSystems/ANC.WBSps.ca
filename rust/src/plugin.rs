@@ -1,0 +1,42 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! ANC plugs in /api/anc and its parameters.
+
+use wbs_plugin::reply::loads_obj;
+use wbs_plugin::{json_reply, Plugin, RouteResult};
+
+struct AncPlugin;
+
+impl Plugin for AncPlugin {
+    fn name(&self) -> &'static str {
+        "anc"
+    }
+    fn start(&self) {
+        crate::start();
+    }
+    fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
+        (path == "/api/anc").then(|| Ok(json_reply(&crate::status())))
+    }
+    fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
+        (path == "/api/anc").then(|| loads_obj(body).and_then(|d| crate::post(&d)).map(|v| json_reply(&v)))
+    }
+}
+
+/// Plug ANC into the host.
+pub fn plug() {
+    wbs_plugin::register(&AncPlugin);
+    wbs_plugin::params::declare(params());
+}
+
+/// ANC's parameters for the registry (IS-07, IS-12, the API card, LOGIC): anc/….
+pub fn params() -> Vec<wbs_plugin::params::Param> {
+    use wbs_plugin::params::Param;
+    const M: &str = "anc";
+    const A: &str = "/api/anc";
+    vec![
+        Param::boolean(M, "anc/gen/enable", "ADG-40 · SEND").read(A, "/gen/enable").write(A, r#"{"gen": {"enable": $v}}"#).on_air(),
+        Param::text(M, "anc/gen/text", "ADG-40 · METADATA").read(A, "/gen/text").write(A, r#"{"gen": {"text": $v}}"#).on_air(),
+        Param::text(M, "anc/gen/caption", "ADG-40 · CAPTION").read(A, "/gen/caption").write(A, r#"{"gen": {"caption": $v}}"#).on_air(),
+        Param::boolean(M, "anc/rx/enable", "ADR-40 · RECEIVE").read(A, "/rx/enable").write(A, r#"{"rx": {"enable": $v}}"#),
+        Param::text(M, "anc/rx/src", "ADR-40 · SOURCE").read(A, "/rx/src").write(A, r#"{"rx": {"src": $v}}"#),
+    ]
+}

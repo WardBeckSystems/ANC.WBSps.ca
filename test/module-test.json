@@ -1,0 +1,9 @@
+{
+  "views": [
+    {"view": "anc", "minModules": 2, "models": ["ADG-40", "ADR-40"], "selectors": {".anc-gen": 1, ".anc-rx": 1}}
+  ],
+  "rust": {"crates": ["wbs-anc"]},
+  "api": [
+    {"path": "/api/anc", "keys": ["gen", "rx", "sources"]}
+  ]
+}
