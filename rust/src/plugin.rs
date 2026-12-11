@@ -1,7 +1,7 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! ANC plugs in /api/anc and its parameters.
 
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::reply::{loads_obj, refused};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 struct AncPlugin;
@@ -11,13 +11,26 @@ impl Plugin for AncPlugin {
         "anc"
     }
     fn start(&self) {
+        // the install profile switches transmit: the generator's announcement withdrawn or made again (its sender
+        // loop follows on its own)
+        wbs_common::profile::on_change(|old, new| {
+            if old.transmit != new.transmit {
+                crate::announce();
+            }
+        });
         crate::start();
     }
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         (path == "/api/anc").then(|| Ok(json_reply(&crate::status())))
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == "/api/anc").then(|| loads_obj(body).and_then(|d| crate::post(&d)).map(|v| json_reply(&v)))
+        (path == "/api/anc").then(|| {
+            let d = loads_obj(body)?;
+            if let Some(why) = wbs_common::profile::refuse_transmit().filter(|_| crate::would_start(&d)) {
+                return Ok(refused(&why));
+            }
+            crate::post(&d).map(|v| json_reply(&v))
+        })
     }
 }
 

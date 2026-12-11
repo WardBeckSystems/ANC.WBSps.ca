@@ -132,9 +132,9 @@ pub fn gen_sdp() -> String {
     )
 }
 
-/// Hand Discovery the generator's announcement (none while it is off).
-fn announce() {
-    let on = lock(gen()).enable;
+/// Hand Discovery the generator's announcement (none while it is off, or the install profile allows no transmitter).
+pub fn announce() {
+    let on = lock(gen()).enable && wbs_common::profile::refuse_transmit().is_none();
     let outs = if on {
         let name = lock(gen()).name.clone();
         vec![json!({"id": "anc-adg40", "name": name, "from": "", "src": "ADG-40", "sdp": gen_sdp(),
@@ -217,7 +217,8 @@ fn gen_loop() {
     let mut last_frame: Option<u64> = None;
     let cdp_rate = Rate { num: 25, den: 1 };
     loop {
-        if !lock(gen()).enable {
+        // off, or the install profile allows no transmitter (enable kept: it sends again when allowed)
+        if !lock(gen()).enable || wbs_common::profile::refuse_transmit().is_some() {
             sock = None;
             last_frame = None;
             std::thread::sleep(Duration::from_millis(100));
@@ -315,6 +316,8 @@ fn gen_json() -> Value {
         "frames": g.frames, "timecode": g.last_tc, "error": g.error,
         "dest": if wbs_common::dry_run() { format!("127.0.0.1:{}", g.port) } else { format!("{}:{}", g.group, g.port) },
         "up_s": g.started.map(|t| t.elapsed().as_secs()).unwrap_or(0),
+        // the install profile: why the generator may not send now (the face shows the yellow dot alarm), or null
+        "refused": wbs_common::profile::refuse_transmit(),
     })
 }
 
@@ -682,6 +685,11 @@ pub fn status() -> Value {
     })
 }
 
+/// Would this POST /api/anc body switch the generator on? (`gen.enable: true`; the receiver is never a start.)
+pub fn would_start(o: &Map<String, Value>) -> bool {
+    o.get("gen").and_then(|g| g.get("enable")).and_then(Value::as_bool) == Some(true)
+}
+
 pub fn post(o: &Map<String, Value>) -> Result<Value, String> {
     if let Some(g) = o.get("gen").and_then(Value::as_object) {
         gen_post(g)?;
@@ -743,6 +751,15 @@ pub fn start() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_generator_on_is_a_start() {
+        let m = |s: &str| serde_json::from_str::<Map<String, Value>>(s).unwrap();
+        assert!(would_start(&m(r#"{"gen": {"enable": true}}"#)));
+        assert!(!would_start(&m(r#"{"gen": {"enable": false}}"#)));
+        assert!(!would_start(&m(r#"{"gen": {"caption": "X"}}"#)));
+        assert!(!would_start(&m(r#"{"rx": {"enable": true}}"#)));
+    }
 
     #[test]
     fn drop_frame_timecode() {
