@@ -15,3 +15,11 @@
 .anc-err { display: inline-flex; align-items: center; gap: 3px; font: 800 0.55rem 'Helvetica Neue', Helvetica, Arial, sans-serif; letter-spacing: 0.04em; color: var(--wbs-ink, #e6eaee); opacity: 0.75; }
 .anc-err.bad { opacity: 1; color: #fca5a5; }
 .anc-two { display: flex; flex-direction: column; gap: 2px; }
+/* CAPTION / METADATA typed into a box in the screen's place (user, 2026-12-12): yellow on the black glass, big enough
+   for a finger */
+.anc-type {
+  display: block; width: 100%; box-sizing: border-box; min-height: 34px; padding: 4px 6px; border: 1px solid #f5c518;
+  border-radius: 3px; background: #050608; color: #ffd84a; caret-color: #ffd84a; outline: none;
+  font: 700 0.95rem ui-monospace, 'DejaVu Sans Mono', Menlo, monospace; letter-spacing: 0.06em;
+}
+.anc-type::placeholder { color: rgba(255, 216, 74, 0.35); }

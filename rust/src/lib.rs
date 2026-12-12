@@ -9,8 +9,11 @@
 //!     quad 0-24 in the frame field and the frame in the quad in bits 27 and 43
 //!   - CEA-708 CDP (DID 0x61 / 0x01, line 10) with CEA-608 field 1 captions on every fourth (a 25 fps CDP): the
 //!     CAPTION text, roll-up 2, every 5 s
-//!   - the metadata (DID 0x50 / 0x01, line 11): the song playing (user, 2026-12-11: "the meta data should be the song
-//!     name"), "Artist - Title" from MPRIS (services::aes67().song()), UTF-8, up to 255 bytes; none while none plays
+//!   - the metadata (DID 0x50 / 0x01, line 11): the text typed (user, 2026-12-12: "in the caption and meta data I would
+//!     like to be able to type into a box"), else the song playing (user, 2026-12-11: "the meta data should be the song
+//!     name"), "Artist - Title" from MPRIS (services::aes67().song()), UTF-8, up to 255 bytes; none while neither
+//!   - ART (art.rs): random moving ASCII art in place of both, a new caption row as fast as 608 carries one (about one
+//!     a second), the metadata eight steps a second
 //!
 //! to 239.40.<host octet 4>.1:5040 (127.0.0.1 in WBS_DRY_RUN), announced over SAP by Discovery (owner "anc").
 //!
@@ -19,8 +22,9 @@
 //! and what went wrong (RTP sequence gaps, parity and checksum errors, truncated payloads).
 //!
 //!   GET  /api/anc   {gen: {…}, rx: {…}, sources: [{key, name}]}
-//!   POST /api/anc   {gen: {enable, name, caption, tc, cc, meta, group, port}} | {rx: {enable, src, group, port, clear}}
+//!   POST /api/anc   {gen: {enable, name, caption, text, art, tc, cc, meta, group, port}} | {rx: {enable, src, group, port, clear}}
 
+pub mod art;
 pub mod plugin;
 pub mod st2110_40;
 
@@ -61,6 +65,13 @@ struct Gen {
     enable: bool,
     name: String,
     caption: String,
+    /// the metadata typed; empty = the song
+    text: String,
+    /// moving ASCII art in place of the caption and the metadata
+    art: bool,
+    /// the caption row and metadata going out now (the art's frame, or as typed)
+    cap_now: String,
+    meta_now: String,
     tc: bool,
     cc: bool,
     meta: bool,
@@ -81,6 +92,10 @@ fn gen() -> &'static Mutex<Gen> {
             enable: false,
             name: format!("{} ANC", wbs_sdp_host()),
             caption: "WARD-BECK SYSTEMS ANC TEST".into(),
+            text: String::new(),
+            art: false,
+            cap_now: String::new(),
+            meta_now: String::new(),
             tc: true,
             cc: true,
             meta: true,
@@ -243,10 +258,12 @@ fn gen_loop() {
                 }
             };
         }
-        let (group, port, tc_on, cc_on, meta_on, song, caption) = {
+        let (group, port, tc_on, cc_on, meta_on, art_on, song, caption) = {
             let g = lock(gen());
-            (g.group.clone(), g.port, g.tc, g.cc, g.meta, g.song.clone(), g.caption.clone())
+            let meta = if g.text.is_empty() { g.song.clone() } else { g.text.clone() };
+            (g.group.clone(), g.port, g.tc, g.cc, g.meta, g.art, meta, g.caption.clone())
         };
+        let secs = frame / FPS;
         let dest: Ipv4Addr = if wbs_common::dry_run() { Ipv4Addr::LOCALHOST } else { group.parse().unwrap_or(default_group()) };
         // TC100 UTC: the frame of the UTC day, as the TCG's generator counts it (the same TAI clock, less TAI - UTC)
         let utc_ns = tai.saturating_sub(wbs_common::TAI_OFFSET_SEC as u128 * 1_000_000_000);
@@ -259,16 +276,20 @@ fn gen_loop() {
         }
         // captions on every fourth frame: a 25 fps CDP (CEA-708 has no 100 fps)
         if cc_on && frame.is_multiple_of(4) {
-            if caps.queue.is_empty() && caps.last.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
-                caps.queue.extend(caption_burst(&caption));
+            // art: the next row as soon as the last is out; else the caption again every 5 s
+            if caps.queue.is_empty() && (art_on || caps.last.is_none_or(|t| t.elapsed() >= Duration::from_secs(5))) {
+                let row = if art_on { art::frame(art::piece_at(secs, 0), frame / 4) } else { caption.clone() };
+                caps.queue.extend(caption_burst(&row));
                 caps.last = Some(Instant::now());
+                lock(gen()).cap_now = row;
             }
             let pair = caps.queue.pop_front().unwrap_or([0, 0]);
             pkts.push(AncPacket { c: false, line: 10, hoffset: 0, stream: None, did: st2110_40::CDP_DID, sdid: st2110_40::CDP_SDID, udw: st2110_40::cdp(cdp_rate, cdp_seq, pair) });
             cdp_seq = cdp_seq.wrapping_add(1);
         }
+        let song = if art_on { art::frame(art::piece_at(secs, 1), frame / 12) } else { song };
         if meta_on && !song.is_empty() {
-            let mut b = song.into_bytes();
+            let mut b = song.clone().into_bytes();
             while b.len() > 255 {
                 b.pop();
             }
@@ -287,6 +308,7 @@ fn gen_loop() {
         }
         let res = sock.as_ref().map(|s| s.send_to(&p, SocketAddrV4::new(dest, port)));
         let mut g = lock(gen());
+        g.meta_now = if meta_on { song } else { String::new() };
         g.frames += 1;
         g.last_tc = tc100_text(&tc);
         match res {
@@ -311,7 +333,10 @@ fn out_socket() -> std::io::Result<UdpSocket> {
 fn gen_json() -> Value {
     let g = lock(gen());
     json!({
-        "enable": g.enable, "name": g.name, "caption": g.caption, "song": g.song, "rate": TC_NAME,
+        "enable": g.enable, "name": g.name, "caption": g.caption, "song": g.song, "text": g.text, "art": g.art,
+        "art_names": if g.art { let s = (wbs_common::current_tai_ns() / 1_000_000_000); format!("{} · {}", art::NAMES[art::piece_at(s, 0)], art::NAMES[art::piece_at(s, 1)]) } else { String::new() },
+        "cap_now": if g.enable { g.cap_now.clone() } else { String::new() }, "meta_now": if g.enable { g.meta_now.clone() } else { String::new() },
+        "rate": TC_NAME,
         "tc": g.tc, "cc": g.cc, "meta": g.meta, "group": g.group, "port": g.port,
         "frames": g.frames, "timecode": g.last_tc, "error": g.error,
         "dest": if wbs_common::dry_run() { format!("127.0.0.1:{}", g.port) } else { format!("{}:{}", g.group, g.port) },
@@ -330,6 +355,12 @@ fn gen_post(o: &Map<String, Value>) -> Result<(), String> {
     }
     if let Some(v) = s("caption") {
         g.caption = v.chars().take(32).collect();
+    }
+    if let Some(v) = s("text") {
+        g.text = v.chars().take(255).collect();
+    }
+    if let Some(v) = b("art") {
+        g.art = v;
     }
     if let Some(v) = s("group") {
         let ip: Ipv4Addr = v.trim().parse().map_err(|_| format!("group {v}: not an IPv4 address"))?;
@@ -751,7 +782,7 @@ fn save() {
         let g = lock(gen());
         let r = lock(rx());
         json!({
-            "gen": {"enable": g.enable, "name": g.name, "caption": g.caption,
+            "gen": {"enable": g.enable, "name": g.name, "caption": g.caption, "text": g.text, "art": g.art,
                     "tc": g.tc, "cc": g.cc, "meta": g.meta, "group": g.group, "port": g.port},
             "rx": {"enable": r.enable, "src": r.src, "src_name": r.src_name, "group": r.group, "port": r.port},
         })

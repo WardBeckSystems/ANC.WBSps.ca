@@ -5,10 +5,12 @@
  *
  * ADG-40, the generator
  *   SEND       sends one ST 2110-40 packet a frame (lit: sending), announced over SAP
- *   TC CC META what it carries: ATC timecode, CEA-608 captions, the song as metadata
+ *   TC CC META ART  what it carries: ATC timecode, CEA-608 captions, the metadata; ART = random moving ASCII art in
+ *              place of the caption and the metadata (user, 2026-12-12: "a bunch of randome moving asci art as well")
  *   TC100 UTC  the timecode, always the TCG's (user, 2026-12-11: "this should always be the UTC 100 from the tcg")
- *   CAPTION    the caption: click to type (the dot keyboard)
- *   SONG       the metadata: the song playing (user, 2026-12-11: "the meta data should be the song name")
+ *   CAPTION · METADATA  what goes out; click (tap) either to type into a box in its place (user, 2026-12-12: "in the
+ *              caption and meta data I would like to be able to type into a box"); ENTER or leaving it keeps it, Escape
+ *              leaves it as it was. METADATA typed empty = the song playing (user, 2026-12-11)
  * ADR-40, the receiver
  *   SOURCE     the stream it takes: an ST 2110-40 stream Discovery heard, or this Tap's own ADG-40 (a click lists them)
  *   RECEIVE    joins it; the lamp green while packets come, red on errors
@@ -18,16 +20,21 @@
  */
 
 import { registerApiHover, type ApiTarget } from '../../src/app/api-hover';
-import { dotName, twoLines } from '../../src/views/xtm/lib/dot-name';
+import { dotName, dotRow, twoLines } from '../../src/views/xtm/lib/dot-name';
 import { openDotMenu, dotMenuOpenFrom, closeDotMenu, type DotChoice } from '../../src/views/xtm/lib/dot-select';
-import { openDotKeyboard } from '../../src/views/xtm/lib/dot-keyboard';
 import { anc } from './anc';
 
 const esc = (v: unknown): string =>
   String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 const COLS = 16;
 /** a caption or the metadata: two rows of the screen */
-const two = (text: string): string => `<span class="anc-two">${twoLines(text, COLS).map((t) => dotName(t || ' ', COLS, '', 'yellow')).join('')}</span>`;
+const two = (text: string): string => `<span class="anc-two">${rows(text).map((t) => (art(text) ? dotRow(t, COLS, 'yellow') : dotName(t || ' ', COLS, '', 'yellow'))).join('')}</span>`;
+/** ART's frames: two rows of 16 run together, their spaces the picture (art.rs) */
+const art = (t: string): boolean => t.length === 2 * COLS && /\s{2}/.test(t);
+const rows = (t: string): [string, string] => (art(t) ? [t.slice(0, COLS), t.slice(COLS)] : twoLines(t, COLS));
+/** the screens that type: which field, its limit, what it says when empty */
+const TYPED = { caption: { max: 32, empty: 'NONE' }, text: { max: 255, empty: 'THE SONG' } } as const;
+type Typed = keyof typeof TYPED;
 /** the receiver's own generator, as a source */
 const OWN = '@own';
 
@@ -47,16 +54,19 @@ function genHtml(): string {
       <div class="anc-row"><i class="anc-lamp${live ? ' lit' : g.error ? ' bad' : ''}" title="${esc(g.error || (live ? `sending to ${g.dest}` : 'not sending'))}"></i>
         ${key(g.enable, 'data-anc-gen="enable"', 'SEND', g.enable ? `Sending ST 2110-40 to ${g.dest}, ${g.frames} frames: press to stop` : 'Send ST 2110-40 ancillary data, one packet a frame, announced over SAP')}</div>
     </div>
-    <div class="wbs-mod-grp${idle}"><div class="wbs-keys" style="--wbs-keys:3">
+    <div class="wbs-mod-grp${idle}"><div class="wbs-keys" style="--wbs-keys:4">
       ${key(g.tc, 'data-anc-gen="tc"', 'TC', 'ATC timecode (ST 12-2, DID 60 / 60, line 9)')}
       ${key(g.cc, 'data-anc-gen="cc"', 'CC', 'CEA-608 captions in a CEA-708 CDP (DID 61 / 01, line 10)')}
-      ${key(g.meta, 'data-anc-gen="meta"', 'META', 'The song playing as metadata (DID 50 / 01, line 11)')}
+      ${key(g.meta, 'data-anc-gen="meta"', 'META', 'The metadata: as typed, else the song playing (DID 50 / 01, line 11)')}
+      ${key(g.art, 'data-anc-gen="art"', 'ART', g.art ? `Moving ASCII art (${g.art_names}) in place of the caption and the metadata: press for the typed ones` : 'Random moving ASCII art in place of the caption and the metadata, a new piece every 12 s')}
     </div></div>
     <div class="wbs-mod-grp${idle}" data-title="TC100 UTC" title="TC100 UTC, the TCG's: ATC (DID 60 / 60, line 9), 100 packets a second">${dotName(tc, COLS, '', live && g.tc ? 'green' : 'red')}</div>
     <div class="wbs-mod-grp${idle}" data-title="CAPTION">
-      <span class="anc-screen" data-anc-edit="caption" role="button" tabindex="0" title="${esc(`${g.caption}: click to type the caption`)}">${two(g.caption || 'NONE')}</span>
+      <span class="anc-screen" data-anc-edit="caption" role="button" tabindex="0" title="${esc(`${g.caption || 'No caption'}: click to type the caption`)}">${two(g.art && g.cap_now ? g.cap_now : g.caption || 'NONE')}</span>
     </div>
-    <div class="wbs-mod-grp${idle}" data-title="SONG" title="${esc(g.song ? `${g.song}: the song playing, sent as metadata` : 'No song playing: no metadata sent')}">${two(g.song || 'NO SONG')}</div>
+    <div class="wbs-mod-grp${idle}" data-title="METADATA">
+      <span class="anc-screen" data-anc-edit="text" role="button" tabindex="0" title="${esc(g.text ? `${g.text}: click to type the metadata` : g.song ? `${g.song}: the song playing, sent as metadata; click to type your own` : 'No song playing: click to type the metadata')}">${two(g.art && g.meta_now ? g.meta_now : g.text || g.song || 'NO SONG')}</span>
+    </div>
   </section>`;
 }
 
@@ -112,7 +122,7 @@ export class AncView {
   }
 
   private render(): void {
-    if (document.querySelector('.dm-menu, .dm-kbd')) return;
+    if (document.querySelector('.dm-menu, .dm-kbd') || this.el.querySelector('.anc-type')) return;
     this.el.innerHTML = `<div class="wbs-bay ir-bay anc-bay">${genHtml()}${rxHtml()}</div>`;
   }
 
@@ -120,15 +130,13 @@ export class AncView {
     if (!anc.online) return;
     const t = e.target as HTMLElement;
     const g = anc.a.gen;
-    const gk = t.closest<HTMLElement>('[data-anc-gen]')?.dataset.ancGen as 'enable' | 'tc' | 'cc' | 'meta' | undefined;
+    if (t.closest('.anc-type')) return;
+    const gk = t.closest<HTMLElement>('[data-anc-gen]')?.dataset.ancGen as 'enable' | 'tc' | 'cc' | 'meta' | 'art' | undefined;
     if (gk) { anc.set({ gen: { [gk]: !g[gk] } }); return; }
     if (t.closest('[data-anc-rx="enable"]')) { anc.set({ rx: { enable: !anc.a.rx.enable } }); return; }
     if (t.closest('[data-anc-clear]')) { anc.set({ rx: { clear: true } }); return; }
     const edit = t.closest<HTMLElement>('[data-anc-edit]');
-    if (edit) {
-      openDotKeyboard({ title: 'ADG-40 CAPTION', value: g.caption, max: 32, done: (v) => anc.set({ gen: { caption: v } }) });
-      return;
-    }
+    if (edit) { this.type(edit, edit.dataset.ancEdit as Typed); return; }
     const src = t.closest<HTMLElement>('[data-anc-src]');
     if (src) {
       e.preventDefault();
@@ -145,16 +153,48 @@ export class AncView {
     }
   }
 
+  /** The screen becomes a box to type in (a finger's on-screen keyboard comes up with it); ENTER or leaving keeps it. */
+  private type(screen: HTMLElement, field: Typed): void {
+    const box = document.createElement('input');
+    box.type = 'text';
+    box.className = 'anc-type';
+    box.maxLength = TYPED[field].max;
+    box.value = anc.a.gen[field] ?? '';
+    box.placeholder = TYPED[field].empty;
+    box.spellcheck = false;
+    box.autocomplete = 'off';
+    box.setAttribute('enterkeyhint', 'done');
+    box.setAttribute('aria-label', field === 'caption' ? 'ADG-40 caption' : 'ADG-40 metadata (empty: the song)');
+    let done = false;
+    const finish = (keep: boolean) => {
+      if (done) return;
+      done = true;
+      const v = box.value;
+      box.remove();
+      if (keep && v !== (anc.a.gen[field] ?? '')) anc.set({ gen: { [field]: v } }); else this.render();
+    };
+    box.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') finish(true);
+      else if (e.key === 'Escape') finish(false);
+    });
+    box.addEventListener('blur', () => finish(true));
+    screen.replaceWith(box);
+    box.focus();
+    box.select();
+  }
+
   private apiOf(el: Element): ApiTarget | null {
     if (!this.el.contains(el)) return null;
     const h = el as HTMLElement;
     const g = anc.a.gen, r = anc.a.rx;
     const gen = 'ADG-40 ANC generator', rxm = 'ADR-40 ANC receiver';
-    const gdoes = 'SMPTE ST 2110-40 ancillary data out: TC100 UTC timecode (the TCG\'s), CEA-608 captions, the song as metadata';
+    const gdoes = 'SMPTE ST 2110-40 ancillary data out: TC100 UTC timecode (the TCG\'s), CEA-608 captions, metadata (typed, else the song), moving ASCII art';
     const rdoes = 'SMPTE ST 2110-40 ancillary data in: what each DID / SDID carries, and its errors';
     const gk = h.dataset?.ancGen;
     if (gk) return { module: gen, does: gdoes, control: gk.toUpperCase(), value: String(g[gk as 'enable']), range: 'true | false', method: 'POST', path: '/api/anc', body: { gen: { [gk]: !g[gk as 'enable'] } }, read: `/api/anc → .gen.${gk}` };
-    if (h.dataset?.ancEdit) return { module: gen, does: gdoes, control: 'CAPTION', value: g.caption, range: 'up to 32 characters', method: 'POST', path: '/api/anc', body: { gen: { caption: g.caption } }, read: '/api/anc → .gen.caption' };
+    if (h.dataset?.ancEdit === 'caption') return { module: gen, does: gdoes, control: 'CAPTION', value: g.caption, range: 'up to 32 characters', method: 'POST', path: '/api/anc', body: { gen: { caption: g.caption } }, read: '/api/anc → .gen.caption' };
+    if (h.dataset?.ancEdit === 'text') return { module: gen, does: gdoes, control: 'METADATA', value: g.text, range: 'up to 255 characters; empty = the song', method: 'POST', path: '/api/anc', body: { gen: { text: g.text } }, read: '/api/anc → .gen.text' };
     if (h.dataset?.ancRx === 'enable') return { module: rxm, does: rdoes, control: 'RECEIVE', value: String(r.enable), range: 'true | false', method: 'POST', path: '/api/anc', body: { rx: { enable: !r.enable } }, read: '/api/anc → .rx.enable' };
     if (h.dataset?.ancSrc !== undefined) return { module: rxm, does: rdoes, control: 'SOURCE', value: r.src || `${r.group}:${r.port}`, range: 'a Discovery key (.sources), or group + port', method: 'POST', path: '/api/anc', body: { rx: { src: r.src || '<key>' } }, read: '/api/anc → .rx.src' };
     return null;
