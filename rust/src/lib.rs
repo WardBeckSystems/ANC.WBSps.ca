@@ -685,6 +685,46 @@ pub fn status() -> Value {
     })
 }
 
+/// The generator and the receiver as devices of the plugin (GET /api/plugins): their group:port, what the receiver
+/// takes. Read under their locks; no I/O.
+pub fn devices() -> Vec<wbs_plugin::Device> {
+    let g = {
+        let g = lock(gen());
+        let dest = if wbs_common::dry_run() { format!("127.0.0.1:{}", g.port) } else { format!("{}:{}", g.group, g.port) };
+        wbs_plugin::Device {
+            id: "adg-40".into(),
+            label: "ADG-40".into(),
+            kind: "anc-generator".into(),
+            on: g.enable,
+            reads: vec![TC_NAME.into()],
+            endpoints: vec!["/api/anc#gen".into()],
+            extra: json!({
+                "group": g.group, "port": g.port, "dest": dest, "sap": g.name, "enabled": g.enable,
+                "tc": g.tc, "cc": g.cc, "meta": g.meta, "error": g.error,
+            }),
+            ..Default::default()
+        }
+    };
+    let r = {
+        let r = lock(rx());
+        let gp = format!("{}:{}", r.group, r.port);
+        wbs_plugin::Device {
+            id: "adr-40".into(),
+            label: "ADR-40".into(),
+            kind: "anc-receiver".into(),
+            on: r.enable,
+            reads: if !r.enable { Vec::new() } else if r.src.is_empty() { vec![gp.clone()] } else { vec![r.src.clone()] },
+            endpoints: vec!["/api/anc#rx".into()],
+            extra: json!({
+                "group": r.group, "port": r.port, "group_port": gp, "src": r.src, "sap": r.src_name,
+                "enabled": r.enable, "pps": (r.pps * 10.0).round() / 10.0, "error": r.error,
+            }),
+            ..Default::default()
+        }
+    };
+    vec![g, r]
+}
+
 /// Would this POST /api/anc body switch the generator on? (`gen.enable: true`; the receiver is never a start.)
 pub fn would_start(o: &Map<String, Value>) -> bool {
     o.get("gen").and_then(|g| g.get("enable")).and_then(Value::as_bool) == Some(true)

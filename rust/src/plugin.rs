@@ -7,8 +7,12 @@ use wbs_plugin::{json_reply, Plugin, RouteResult};
 struct AncPlugin;
 
 impl Plugin for AncPlugin {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "anc"
+    }
+    fn devices(&self) -> Vec<wbs_plugin::Device> {
+        crate::devices()
     }
     fn start(&self) {
         // the install profile switches transmit: the generator's announcement withdrawn or made again (its sender
@@ -52,4 +56,18 @@ pub fn params() -> Vec<wbs_plugin::params::Param> {
         Param::boolean(M, "anc/rx/enable", "ADR-40 · RECEIVE").read(A, "/rx/enable").write(A, r#"{"rx": {"enable": $v}}"#),
         Param::text(M, "anc/rx/src", "ADR-40 · SOURCE").read(A, "/rx/src").write(A, r#"{"rx": {"src": $v}}"#),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use wbs_plugin::Plugin;
+
+    #[test]
+    fn devices_are_the_generator_and_the_receiver() {
+        let d = super::AncPlugin.devices();
+        let ids: Vec<(&str, &str)> = d.iter().map(|d| (d.id.as_str(), d.kind.as_str())).collect();
+        assert_eq!(ids, [("adg-40", "anc-generator"), ("adr-40", "anc-receiver")]);
+        assert_eq!(d[0].extra["port"], crate::DEFAULT_PORT);
+        assert_eq!(d[1].extra["group"], crate::default_group().to_string());
+    }
 }
