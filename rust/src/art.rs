@@ -13,8 +13,15 @@
 /// The number of columns in a row. A frame is two rows. Why: two rows of 16 fill one 32-character 608 caption row.
 pub const W: usize = 16;
 
+/// The METERS piece (the L and R of the main meters). Why: the METERS key of the ADG-40 shows it alone.
+pub const METERS: usize = 5;
+
 /// The names of the pieces. Why: the face's tooltip shows which pieces play.
-pub const NAMES: [&str; 10] = ["FISH", "BALL", "TRAIN", "WAVE", "ROCKET", "METERS", "WALKER", "SNAKE", "RAIN", "SCANNER"];
+pub const NAMES: [&str; 11] = ["FISH", "BALL", "TRAIN", "WAVE", "ROCKET", "METERS", "WALKER", "SNAKE", "RAIN", "SCANNER", "DANCE"];
+
+/// The DANCE piece: a string of dancers that moves around. Why: the ART key plays it (user, 2026-12-12: "I would like
+/// more of a string of dancing ascii that moves around").
+pub const DANCE: usize = 10;
 
 /// Gives an empty frame (spaces). Why: each frame starts empty.
 fn blank() -> [[u8; W]; 2] {
@@ -136,6 +143,21 @@ pub fn frame(p: usize, t: u64, lr: Option<(f64, f64)>) -> String {
                         g[row][c] = if row == 0 { b'\'' } else { b'.' };
                     }
                 }
+            }
+        }
+        10 => {
+            // A string of dancers, one every 5 columns, that slides one way then back. Each dancer changes its arms
+            // and its legs on its own beat. (No backslash or bar: 608 does not carry them.)
+            const ARMS: [&str; 6] = ["<o>", ">o<", "-o-", "(o)", "<o/", "/o>"];
+            const LEGS: [&str; 5] = ["/ >", "< )", "( )", ") (", "< >"];
+            let s = (t / 2) % 60;
+            let off = if s < 30 { s } else { 60 - s } as i64;
+            for k in -1..5i64 {
+                let x = k * 5 + off % 5 - 1;
+                let id = (k - off / 5 + 100) as u64;
+                let beat = t / 2 + id % 3;
+                put(&mut g, 0, x, ARMS[(h(beat * 31 + id) % ARMS.len() as u64) as usize]);
+                put(&mut g, 1, x, LEGS[(h(beat * 37 + id + 1000) % LEGS.len() as u64) as usize]);
             }
         }
         _ => {

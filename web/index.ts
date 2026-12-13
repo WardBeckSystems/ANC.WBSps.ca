@@ -7,8 +7,9 @@
  *
  * ADG-40, the generator:
  * - SEND: sends one ST 2110-40 packet each frame (lit: it sends). Discovery announces it over SAP.
- * - TC, CC, META, ART: what it carries: ATC timecode, CEA-608 captions, the metadata. ART puts random moving ASCII art
- *   in place of the caption and the metadata (user, 2026-12-12: "a bunch of randome moving asci art as well").
+ * - TC, CC, META, METERS, ART: what it carries: ATC timecode, CEA-608 captions, the metadata. METERS puts the L and R
+ *   of the main meters in place of the caption and the metadata (user, 2026-12-12: "that should be a button called
+ *   meters"). ART puts random moving ASCII art there (user, 2026-12-12: "a bunch of randome moving asci art as well").
  * - TC100 UTC: the timecode. It is always the TCG's (user, 2026-12-11: "this should always be the UTC 100 from the tcg").
  * - CAPTION, METADATA: what goes out. Click (tap) one to type into a box in its place (user, 2026-12-12: "in the
  *   caption and meta data I would like to be able to type into a box"). ENTER or a click elsewhere keeps the text.
@@ -64,18 +65,19 @@ function genHtml(): string {
       <div class="anc-row"><i class="anc-lamp${live ? ' lit' : g.error ? ' bad' : ''}" title="${esc(g.error || (live ? `sending to ${g.dest}` : 'not sending'))}"></i>
         ${key(g.enable, 'data-anc-gen="enable"', 'SEND', g.enable ? `Sending ST 2110-40 to ${g.dest}, ${g.frames} frames: press to stop` : 'Send ST 2110-40 ancillary data, one packet a frame, announced over SAP')}</div>
     </div>
-    <div class="wbs-mod-grp${idle}"><div class="wbs-keys" style="--wbs-keys:4">
+    <div class="wbs-mod-grp${idle}"><div class="wbs-keys" style="--wbs-keys:5">
       ${key(g.tc, 'data-anc-gen="tc"', 'TC', 'ATC timecode (ST 12-2, DID 60 / 60, line 9)')}
       ${key(g.cc, 'data-anc-gen="cc"', 'CC', 'CEA-608 captions in a CEA-708 CDP (DID 61 / 01, line 10)')}
       ${key(g.meta, 'data-anc-gen="meta"', 'META', 'The metadata: as typed, else the song playing (DID 50 / 01, line 11)')}
-      ${key(g.art, 'data-anc-gen="art"', 'ART', g.art ? `Moving ASCII art (${g.art_names}) in place of the caption and the metadata: press for the typed ones` : 'Random moving ASCII art in place of the caption and the metadata, a new piece every 12 s')}
+      ${key(g.meters, 'data-anc-gen="meters"', 'METERS', g.meters ? 'The L and R of the main meters in place of the caption and the metadata: press for the typed ones' : 'The L and R of the main meters (3 dB a block, −42…0 dBFS) in place of the caption and the metadata')}
+      ${key(g.art, 'data-anc-gen="art"', 'ART', g.art ? 'Dancing ASCII in place of the caption and the metadata: press for the typed ones' : 'A string of dancing ASCII that moves around, in place of the caption and the metadata')}
     </div></div>
     <div class="wbs-mod-grp${idle}" data-title="TC100 UTC" title="TC100 UTC, the TCG's: ATC (DID 60 / 60, line 9), 100 packets a second">${dotName(tc, COLS, '', live && g.tc ? 'green' : 'red')}</div>
     <div class="wbs-mod-grp${idle}" data-title="CAPTION">
-      <span class="anc-screen" data-anc-edit="caption" role="button" tabindex="0" title="${esc(`${g.caption || 'No caption'}: click to type the caption`)}">${two(g.art && g.cap_now ? g.cap_now : g.caption || 'NONE')}</span>
+      <span class="anc-screen" data-anc-edit="caption" role="button" tabindex="0" title="${esc(`${g.caption || 'No caption'}: click to type the caption`)}">${two((g.art || g.meters) && g.cap_now ? g.cap_now : g.caption || 'NONE')}</span>
     </div>
     <div class="wbs-mod-grp${idle}" data-title="METADATA">
-      <span class="anc-screen" data-anc-edit="text" role="button" tabindex="0" title="${esc(g.text ? `${g.text}: click to type the metadata` : g.song ? `${g.song}: the song playing, sent as metadata; click to type your own` : 'No song playing: click to type the metadata')}">${two(g.art && g.meta_now ? g.meta_now : g.text || g.song || 'NO SONG')}</span>
+      <span class="anc-screen" data-anc-edit="text" role="button" tabindex="0" title="${esc(g.text ? `${g.text}: click to type the metadata` : g.song ? `${g.song}: the song playing, sent as metadata; click to type your own` : 'No song playing: click to type the metadata')}">${two((g.art || g.meters) && g.meta_now ? g.meta_now : g.text || g.song || 'NO SONG')}</span>
     </div>
   </section>`;
 }
@@ -150,7 +152,7 @@ export class AncView {
     const t = e.target as HTMLElement;
     const g = anc.a.gen;
     if (t.closest('.anc-type')) return;
-    const gk = t.closest<HTMLElement>('[data-anc-gen]')?.dataset.ancGen as 'enable' | 'tc' | 'cc' | 'meta' | 'art' | undefined;
+    const gk = t.closest<HTMLElement>('[data-anc-gen]')?.dataset.ancGen as 'enable' | 'tc' | 'cc' | 'meta' | 'meters' | 'art' | undefined;
     if (gk) { anc.set({ gen: { [gk]: !g[gk] } }); return; }
     if (t.closest('[data-anc-rx="enable"]')) { anc.set({ rx: { enable: !anc.a.rx.enable } }); return; }
     if (t.closest('[data-anc-clear]')) { anc.set({ rx: { clear: true } }); return; }

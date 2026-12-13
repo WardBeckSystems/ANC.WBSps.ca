@@ -25,6 +25,9 @@ pub(crate) struct Gen {
     pub(crate) text: String,
     /// Moving ASCII art in place of the caption and the metadata.
     pub(crate) art: bool,
+    /// The L and R of the main meters in place of the caption and the metadata (user, 2026-12-12: "that should be a
+    /// button called meters"). It and ART are one or the other.
+    pub(crate) meters: bool,
     /// The caption row and the metadata that go out now (the art's frame, or as typed).
     pub(crate) cap_now: String,
     pub(crate) meta_now: String,
@@ -53,6 +56,7 @@ pub(crate) fn gen() -> &'static Mutex<Gen> {
             caption: "WARD-BECK SYSTEMS ANC TEST".into(),
             text: String::new(),
             art: false,
+            meters: false,
             cap_now: String::new(),
             meta_now: String::new(),
             tc: true,
@@ -214,12 +218,11 @@ pub(crate) fn gen_loop() {
                 }
             };
         }
-        let (group, port, tc_on, cc_on, meta_on, art_on, song, caption) = {
+        let (group, port, tc_on, cc_on, meta_on, art_on, meters_on, song, caption) = {
             let g = lock(gen());
             let meta = if g.text.is_empty() { g.song.clone() } else { g.text.clone() };
-            (g.group.clone(), g.port, g.tc, g.cc, g.meta, g.art, meta, g.caption.clone())
+            (g.group.clone(), g.port, g.tc, g.cc, g.meta, g.art, g.meters, meta, g.caption.clone())
         };
-        let secs = frame / FPS;
         let dest: Ipv4Addr = if wbs_common::dry_run() { Ipv4Addr::LOCALHOST } else { group.parse().unwrap_or(default_group()) };
         // TC100 UTC: the frame of the UTC day, as the TCG's generator counts it (the same TAI clock, less TAI - UTC).
         let utc_ns = tai.saturating_sub(wbs_common::TAI_OFFSET_SEC as u128 * 1_000_000_000);
@@ -233,8 +236,8 @@ pub(crate) fn gen_loop() {
         // Captions on each fourth frame: a 25 fps CDP (CEA-708 has no 100 fps).
         if cc_on && frame.is_multiple_of(4) {
             // ART: the next row as soon as the last row is out. Else the caption again each 5 s.
-            if caps.queue.is_empty() && (art_on || caps.last.is_none_or(|t| t.elapsed() >= Duration::from_secs(5))) {
-                let row = if art_on { art::frame(art::piece_at(secs, 0), frame / 4, main_lr()) } else { caption.clone() };
+            if caps.queue.is_empty() && (art_on || meters_on || caps.last.is_none_or(|t| t.elapsed() >= Duration::from_secs(5))) {
+                let row = if meters_on { art::frame(art::METERS, frame / 4, main_lr()) } else if art_on { art::frame(art::DANCE, frame / 4, None) } else { caption.clone() };
                 caps.queue.extend(caption_burst(&row));
                 caps.last = Some(Instant::now());
                 lock(gen()).cap_now = row;
@@ -243,7 +246,7 @@ pub(crate) fn gen_loop() {
             pkts.push(AncPacket { c: false, line: 10, hoffset: 0, stream: None, did: st2110_40::CDP_DID, sdid: st2110_40::CDP_SDID, udw: st2110_40::cdp(cdp_rate, cdp_seq, pair) });
             cdp_seq = cdp_seq.wrapping_add(1);
         }
-        let song = if art_on { art::frame(art::piece_at(secs, 1), frame / 12, main_lr()) } else { song };
+        let song = if meters_on { art::frame(art::METERS, frame / 12, main_lr()) } else if art_on { art::frame(art::DANCE, frame / 12 + 7, None) } else { song };
         if meta_on && !song.is_empty() {
             let mut b = song.clone().into_bytes();
             while b.len() > 255 {
@@ -293,8 +296,8 @@ fn out_socket() -> std::io::Result<UdpSocket> {
 pub(crate) fn gen_json() -> Value {
     let g = lock(gen());
     json!({
-        "enable": g.enable, "name": g.name, "caption": g.caption, "song": g.song, "text": g.text, "art": g.art,
-        "art_names": if g.art { let s = (wbs_common::current_tai_ns() / 1_000_000_000); format!("{} · {}", art::NAMES[art::piece_at(s, 0)], art::NAMES[art::piece_at(s, 1)]) } else { String::new() },
+        "enable": g.enable, "name": g.name, "caption": g.caption, "song": g.song, "text": g.text, "art": g.art, "meters": g.meters,
+        "art_names": if g.art { art::NAMES[art::DANCE].to_string() } else { String::new() },
         "cap_now": if g.enable { g.cap_now.clone() } else { String::new() }, "meta_now": if g.enable { g.meta_now.clone() } else { String::new() },
         "rate": TC_NAME,
         "tc": g.tc, "cc": g.cc, "meta": g.meta, "group": g.group, "port": g.port,
@@ -324,6 +327,11 @@ pub(crate) fn gen_post(o: &Map<String, Value>) -> Result<(), String> {
     }
     if let Some(v) = b("art") {
         g.art = v;
+        if v { g.meters = false; }
+    }
+    if let Some(v) = b("meters") {
+        g.meters = v;
+        if v { g.art = false; }
     }
     if let Some(v) = s("group") {
         let ip: Ipv4Addr = v.trim().parse().map_err(|_| format!("group {v}: not an IPv4 address"))?;

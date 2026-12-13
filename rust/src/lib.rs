@@ -24,7 +24,8 @@
 //!   2026-12-12: "in the caption and meta data I would like to be able to type into a box"). With no typed text, it is
 //!   the song that plays (user, 2026-12-11: "the meta data should be the song name"): "Artist - Title" from MPRIS
 //!   (services::aes67().song()). With neither, the packet has no metadata.
-//! - ART (art.rs): random moving ASCII art in place of the caption and the metadata. A new caption row goes as fast
+//! - METERS: the L and R of the main meters in place of the caption and the metadata (art.rs METERS, the patchbay's
+//!   meter tap). ART (art.rs DANCE): a string of dancing ASCII that moves around, in the same place. A new caption row goes as fast
 //!   as 608 carries one (approx. one each second). The metadata changes eight times each second.
 //!
 //! The generator sends to 239.40.<host octet 4>.1:5040 (127.0.0.1 in WBS_DRY_RUN). Discovery announces it over SAP
@@ -36,7 +37,7 @@
 //!
 //! API:
 //! - GET  /api/anc: {gen: {…}, rx: {…}, sources: [{key, name}]}
-//! - POST /api/anc: {gen: {enable, name, caption, text, art, tc, cc, meta, group, port}} | {rx: {enable, src, group, port, clear}}
+//! - POST /api/anc: {gen: {enable, name, caption, text, art, meters, tc, cc, meta, group, port}} | {rx: {enable, src, group, port, clear}}
 
 pub mod art;
 mod gen;

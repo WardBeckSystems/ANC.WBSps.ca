@@ -24,7 +24,7 @@ pub(crate) fn save() {
         let g = lock(gen());
         let r = lock(rx());
         json!({
-            "gen": {"enable": g.enable, "name": g.name, "caption": g.caption, "text": g.text, "art": g.art,
+            "gen": {"enable": g.enable, "name": g.name, "caption": g.caption, "text": g.text, "art": g.art, "meters": g.meters,
                     "tc": g.tc, "cc": g.cc, "meta": g.meta, "group": g.group, "port": g.port},
             "rx": {"enable": r.enable, "src": r.src, "src_name": r.src_name, "group": r.group, "port": r.port},
         })

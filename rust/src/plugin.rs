@@ -63,6 +63,7 @@ pub fn params() -> Vec<wbs_plugin::params::Param> {
         Param::text(M, "anc/gen/caption", "ADG-40 · CAPTION").read(A, "/gen/caption").write(A, r#"{"gen": {"caption": $v}}"#).on_air(),
         Param::text(M, "anc/gen/text", "ADG-40 · METADATA (typed; empty = the song)").read(A, "/gen/text").write(A, r#"{"gen": {"text": $v}}"#).on_air(),
         Param::boolean(M, "anc/gen/art", "ADG-40 · ART (moving ASCII art)").read(A, "/gen/art").write(A, r#"{"gen": {"art": $v}}"#),
+        Param::boolean(M, "anc/gen/meters", "ADG-40 · METERS (the main meters' L and R)").read(A, "/gen/meters").write(A, r#"{"gen": {"meters": $v}}"#),
         Param::boolean(M, "anc/rx/enable", "ADR-40 · RECEIVE").read(A, "/rx/enable").write(A, r#"{"rx": {"enable": $v}}"#),
         Param::text(M, "anc/rx/src", "ADR-40 · SOURCE").read(A, "/rx/src").write(A, r#"{"rx": {"src": $v}}"#),
     ]
