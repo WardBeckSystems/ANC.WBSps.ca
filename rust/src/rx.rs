@@ -183,12 +183,13 @@ fn in_socket(group: Ipv4Addr, port: u16) -> std::io::Result<UdpSocket> {
     if group.is_multicast() {
         let mut joined = 0;
         for (idx, _) in wbs_sys::interfaces() {
-            if s.join_multicast_v4_n(&group, &socket2::InterfaceIndexOrAddress::Index(idx)).is_ok() {
+            if wbs_net::join_v4(&s, &group, socket2::InterfaceIndexOrAddress::Index(idx)).is_ok() {
                 joined += 1;
             }
         }
         if joined == 0 {
-            s.join_multicast_v4(&group, &Ipv4Addr::UNSPECIFIED)?;
+            // Local only (Tap #9): wbs_net refuses the join.
+            wbs_net::join_v4(&s, &group, socket2::InterfaceIndexOrAddress::Address(Ipv4Addr::UNSPECIFIED))?;
         }
     }
     s.set_read_timeout(Some(Duration::from_millis(250)))?;
