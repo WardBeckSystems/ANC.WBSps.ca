@@ -39,10 +39,20 @@ fn h(a: u64) -> u64 {
     x ^ (x >> 29)
 }
 
-/// Gives piece `p` at step `t`: 32 characters, row one then row two.
+/// Gives the number of cells lit on a METERS row for `db` dBFS: 3 dB a cell, 14 cells from −42 to 0 dBFS.
+///
+/// Why: METERS mirrors the main meters of the XTM (user, 2026-12-12: "i really liked the Left and right as meters
+/// --- it they mirroed the audio level meters.... that would be amazing").
+pub fn cells_for(db: f64) -> usize {
+    if !db.is_finite() { return 0; }
+    (((db + 42.0) / 3.0).floor().max(0.0) as usize).min(W - 2)
+}
+
+/// Gives piece `p` at step `t`: 32 characters, row one then row two. `lr` is the level of the main meters (L, R in
+/// dBFS); without it, METERS moves at random.
 ///
 /// Why: the generator sends this text as the caption row and as the metadata.
-pub fn frame(p: usize, t: u64) -> String {
+pub fn frame(p: usize, t: u64, lr: Option<(f64, f64)>) -> String {
     let mut g = blank();
     let span = W as i64 + 8;
     let along = |speed: u64| (t / speed) as i64 % span - 4;
@@ -89,9 +99,13 @@ pub fn frame(p: usize, t: u64) -> String {
             put(&mut g, 1, x - 6, ". . ");
         }
         5 => {
-            // Two meters move up and down.
+            // The L and R of the main meters (the Tap's meter tap), 3 dB a cell; the top three cells (above −9 dBFS)
+            // are '!'. Without levels, two meters move at random.
             for row in 0..2 {
-                let lev = (h(t * 2 + row as u64) % 13) as usize + 1;
+                let lev = match lr {
+                    Some((l, r)) => cells_for(if row == 0 { l } else { r }),
+                    None => (h(t * 2 + row as u64) % 13) as usize + 1,
+                };
                 g[row][0] = if row == 0 { b'L' } else { b'R' };
                 for c in 0..lev.min(W - 2) {
                     g[row][c + 2] = if c >= 11 { b'!' } else { b'#' };
@@ -155,11 +169,20 @@ mod tests {
     fn every_frame_is_two_rows_of_608_safe_characters() {
         for p in 0..NAMES.len() {
             for t in 0..200 {
-                let f = frame(p, t);
+                let f = frame(p, t, if t % 2 == 0 { Some((-12.0, -60.0)) } else { None });
                 assert_eq!(f.len(), 2 * W, "{} at {t}: {f:?}", NAMES[p]);
                 assert!(!f.bytes().any(|c| b"*\\^_`{|}~".contains(&c) || !(0x20..0x7F).contains(&c)), "{} at {t}: {f:?}", NAMES[p]);
             }
         }
+    }
+
+    #[test]
+    fn meters_mirror_the_main_meters() {
+        let f = frame(5, 0, Some((0.0, -60.0)));
+        assert_eq!(&f[..W], "L ###########!!!");
+        assert_eq!(&f[W..], "R               ");
+        assert_eq!(cells_for(-21.0), 7);
+        assert_eq!(cells_for(f64::NEG_INFINITY), 0);
     }
 
     #[test]

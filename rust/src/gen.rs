@@ -234,7 +234,7 @@ pub(crate) fn gen_loop() {
         if cc_on && frame.is_multiple_of(4) {
             // ART: the next row as soon as the last row is out. Else the caption again each 5 s.
             if caps.queue.is_empty() && (art_on || caps.last.is_none_or(|t| t.elapsed() >= Duration::from_secs(5))) {
-                let row = if art_on { art::frame(art::piece_at(secs, 0), frame / 4) } else { caption.clone() };
+                let row = if art_on { art::frame(art::piece_at(secs, 0), frame / 4, main_lr()) } else { caption.clone() };
                 caps.queue.extend(caption_burst(&row));
                 caps.last = Some(Instant::now());
                 lock(gen()).cap_now = row;
@@ -243,7 +243,7 @@ pub(crate) fn gen_loop() {
             pkts.push(AncPacket { c: false, line: 10, hoffset: 0, stream: None, did: st2110_40::CDP_DID, sdid: st2110_40::CDP_SDID, udw: st2110_40::cdp(cdp_rate, cdp_seq, pair) });
             cdp_seq = cdp_seq.wrapping_add(1);
         }
-        let song = if art_on { art::frame(art::piece_at(secs, 1), frame / 12) } else { song };
+        let song = if art_on { art::frame(art::piece_at(secs, 1), frame / 12, main_lr()) } else { song };
         if meta_on && !song.is_empty() {
             let mut b = song.clone().into_bytes();
             while b.len() > 255 {
@@ -373,4 +373,12 @@ pub(crate) fn device() -> wbs_plugin::Device {
         }),
         ..Default::default()
     }
+}
+
+/// Gives the L and R of the main meters (the patchbay's meter tap) in dBFS, or None without a patchbay.
+///
+/// Why: ART's METERS piece mirrors them (user, 2026-12-12: "it they mirroed the audio level meters").
+fn main_lr() -> Option<(f64, f64)> {
+    let v = services::patchbay().meter_levels();
+    v["left_db"].as_f64().zip(v["right_db"].as_f64())
 }
