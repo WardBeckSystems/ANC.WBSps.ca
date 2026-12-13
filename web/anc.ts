@@ -1,33 +1,48 @@
 /*! Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). */
 /**
- * ANC, run by the Ward-Beck Audio Tap (this repo's rust/, /api/anc): the ADG-40 generator and the ADR-40 receiver of
- * SMPTE ST 2110-40 ancillary data. Polled twice a second while the rack shows.
+ * The state of the ANC face: the poll of GET /api/anc and the POSTs. The Ward-Beck Audio Tap runs the ADG-40 generator
+ * and the ADR-40 receiver of SMPTE ST 2110-40 ancillary data (this repo's rust/, /api/anc).
+ *
+ * Why a separate file: the state and the network are one job, apart from the HTML of the face. Used by index.ts.
+ * The poll runs twice a second, only while the rack shows ("lazy off screen").
  */
 
 import { ShownTimer } from '../../src/modules/visible-loop';
 
+/** The address of the local Tap. Why: the Tap serves /api/anc on this port. */
 const DAEMON = 'http://localhost:8467';
 
+/** The generator's part of GET /api/anc. Why: the face draws the ADG-40 from it. */
 export interface AncGen {
   enable: boolean; name: string; caption: string; song: string; text: string; art: boolean; art_names: string; cap_now: string; meta_now: string;
   rate: string; tc: boolean; cc: boolean; meta: boolean;
   group: string; port: number; frames: number; timecode: string; error: string; dest: string;
 }
+/** One DID / SDID that the receiver heard. Why: the face lists each one. */
 export interface AncDid { did: string; sdid: string; name: string; count: number; line: number; age_s: number }
+/** The receiver's part of GET /api/anc. Why: the face draws the ADR-40 from it. */
 export interface AncRx {
   enable: boolean; src: string; src_name: string; group: string; port: number; fps: number; packets: number; anc: number; pps: number;
   seq_gaps: number; parity_errors: number; checksum_errors: number; truncated: number; not_anc: number; cdp_bad: number;
   from: string; pt: number; age_s: number; timecode: string; caption: string; text: string; error: string; dids: AncDid[];
 }
+/** An ST 2110-40 stream that Discovery heard. Why: the SOURCE list shows them. */
 export interface AncSource { key: string; name: string; protocol: string }
+/** The whole reply of GET /api/anc. Why: the state keeps the last reply. */
 export interface Anc { gen: AncGen; rx: AncRx; sources: AncSource[] }
 
+/** Gives an empty reply (all off, no Tap). Why: the face draws this before the first poll and when the Tap is gone. */
 export const fresh = (): Anc => ({
   gen: { enable: false, name: '', caption: '', song: '', text: '', art: false, art_names: '', cap_now: '', meta_now: '', rate: 'TC100 UTC', tc: true, cc: true, meta: true, group: '', port: 5040, frames: 0, timecode: '', error: '', dest: '' },
   rx: { enable: false, src: '', src_name: '', group: '', port: 5040, fps: 100, packets: 0, anc: 0, pps: 0, seq_gaps: 0, parity_errors: 0, checksum_errors: 0, truncated: 0, not_anc: 0, cdp_bad: 0, from: '', pt: 0, age_s: -1, timecode: '', caption: '', text: '', error: '', dids: [] },
   sources: [],
 });
 
+/**
+ * The last reply of the Tap, the poll and the listeners.
+ *
+ * Why: the face redraws only when the reply changes, and a click shows at once before the Tap answers.
+ */
 class AncState {
   a: Anc = fresh();
   online = false;
@@ -36,10 +51,18 @@ class AncState {
   private timer = new ShownTimer(500, () => void this.poll());
   private busy = false;
 
+  /** Adds a listener for a change of the state; gives the function that removes it. Why: the face redraws on a change. */
   onChange(cb: () => void): () => void { this.listeners.add(cb); return () => this.listeners.delete(cb); }
+  /** Calls each listener. Why: a new reply or a local change must redraw the face. */
   private emit(): void { this.listeners.forEach((cb) => cb()); }
+  /** Polls only while `el` shows. Why: hidden views must not load the Tap ("lazy off screen"). */
   watch(el: Element): void { this.timer.watch(el); }
 
+  /**
+   * Gets GET /api/anc. On a failure, it shows NO TAP once.
+   *
+   * Why: the face must show the live state. A poll that is in progress blocks the next one.
+   */
   async poll(): Promise<void> {
     if (this.busy) return;
     this.busy = true;
@@ -54,7 +77,11 @@ class AncState {
     if (shape !== this.shape) { this.shape = shape; this.emit(); }
   }
 
-  /** Send a change to the generator or the receiver; shown at once. */
+  /**
+   * Sends a change to the generator or the receiver. The face shows the change at once.
+   *
+   * Why: each key and screen of the face changes the rack through it. The next poll shows the true state.
+   */
   set(change: { gen?: Partial<AncGen>; rx?: Partial<AncRx> & { clear?: boolean } }): void {
     if (!this.online) return;
     if (change.gen) Object.assign(this.a.gen, change.gen);
@@ -68,4 +95,5 @@ class AncState {
   }
 }
 
+/** The one state of the ANC face. Why: index.ts reads it and sends changes through it. */
 export const anc = new AncState();

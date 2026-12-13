@@ -1,9 +1,13 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! ANC plugs in /api/anc and its parameters.
+//! The plugin that connects ANC to the Tap host: the route /api/anc, the devices and the parameters.
+//!
+//! Why a separate file: the host contract (wbs_plugin::Plugin) is one job, apart from the generator and the
+//! receiver. Used by lib.rs (plug() is re-exported) and by the Tap host, which calls plug().
 
 use wbs_plugin::reply::{loads_obj, refused};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
+/// The ANC plugin. Why: the host calls its methods for each request and at the start.
 struct AncPlugin;
 
 impl Plugin for AncPlugin {
@@ -15,8 +19,8 @@ impl Plugin for AncPlugin {
         crate::devices()
     }
     fn start(&self) {
-        // the install profile switches transmit: the generator's announcement withdrawn or made again (its sender
-        // loop follows on its own)
+        // When the install profile changes transmit, withdraw or make again the generator's announcement. The sender
+        // loop follows the profile without help.
         wbs_common::profile::on_change(|old, new| {
             if old.transmit != new.transmit {
                 crate::announce();
@@ -38,13 +42,17 @@ impl Plugin for AncPlugin {
     }
 }
 
-/// Plug ANC into the host.
+/// Registers the ANC plugin and declares its parameters.
+///
+/// Why: the Tap host calls it once at the start. Without it, /api/anc and the parameters do not exist.
 pub fn plug() {
     wbs_plugin::register(&AncPlugin);
     wbs_plugin::params::declare(params());
 }
 
-/// ANC's parameters for the registry (IS-07, IS-12, the API card, LOGIC): anc/….
+/// Gives the ANC parameters for the registry: anc/….
+///
+/// Why: IS-07, IS-12, the API card and LOGIC read and write the rack through these parameters.
 pub fn params() -> Vec<wbs_plugin::params::Param> {
     use wbs_plugin::params::Param;
     const M: &str = "anc";

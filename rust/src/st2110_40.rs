@@ -1,7 +1,10 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! SMPTE ST 2110-40 ancillary data: the RTP payload of RFC 8331 (SMPTE ST 291-1 ANC packets carried in IP), written
-//! and read here from the RFC alone. A Wireshark dissector (NEOAdvancedTechnology/smpte2110-40-dissector) reads what
-//! this writes; none of its code is in here.
+//! SMPTE ST 2110-40 ancillary data: the RTP payload of RFC 8331 (SMPTE ST 291-1 ANC packets in IP). This file writes
+//! and reads it from the RFC only. A Wireshark dissector (NEOAdvancedTechnology/smpte2110-40-dissector) reads what
+//! this file writes. None of its code is in this file.
+//!
+//! Why a separate file: the wire format is one job, with no state, no threads and no network. Used by gen.rs (the
+//! writer), rx.rs (the reader) and lib.rs (Rate, Tc).
 //!
 //! RTP payload (after the 12-byte RTP header):
 //! ```text
@@ -12,25 +15,27 @@
 //!    DID (10) | SDID (10) | Data_Count (10) | User_Data_Words (10 each) | Checksum_Word (10)
 //!    word_align: zero bits to the next 32-bit boundary
 //! ```
-//! A 10-bit word is the 8-bit value, b8 its even parity, b9 = !b8. The checksum is the 9-bit sum of DID, SDID,
-//! Data_Count and the UDWs (their b0-b8), b9 = !b8.
+//! A 10-bit word is the 8-bit value, with its even parity in b8 and b9 = !b8. The checksum is the 9-bit sum of DID,
+//! SDID, Data_Count and the UDWs (their b0-b8), with b9 = !b8.
 
-/// One ST 291 ANC packet.
+/// One ST 291 ANC packet. Why: the writer takes these packets, and the reader gives them back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AncPacket {
-    /// colour-difference channel (else luma)
+    /// The colour-difference channel (else luma).
     pub c: bool,
     pub line: u16,
     pub hoffset: u16,
-    /// StreamNum, if used (S = 1)
+    /// StreamNum, if used (S = 1).
     pub stream: Option<u8>,
     pub did: u8,
     pub sdid: u8,
-    /// the user data words' 8-bit values
+    /// The 8-bit values of the user data words.
     pub udw: Vec<u8>,
 }
 
-/// What a received ANC packet came with besides its words: were the parity bits and the checksum right.
+/// A received ANC packet, with the result of its parity and checksum checks.
+///
+/// Why: the receiver counts the parity and checksum errors of each packet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Decoded {
     pub pkt: AncPacket,
@@ -38,33 +43,36 @@ pub struct Decoded {
     pub checksum_ok: bool,
 }
 
-/// The 10-bit word of an 8-bit value: b8 even parity, b9 its complement.
+/// Gives the 10-bit word of an 8-bit value: b8 even parity, b9 its complement. Why: ST 291 words are 10-bit.
 pub fn word10(v: u8) -> u16 {
     let p = (v.count_ones() & 1) as u16;
     (v as u16) | (p << 8) | ((p ^ 1) << 9)
 }
 
-/// Is this 10-bit word's parity right?
+/// Tells if the parity of this 10-bit word is correct. Why: the receiver counts parity errors.
 pub fn parity_ok(w: u16) -> bool {
     let p = ((w as u8).count_ones() & 1) as u16;
     (w >> 8) & 1 == p && (w >> 9) & 1 == p ^ 1
 }
 
-/// The checksum word over these 10-bit words: the 9-bit sum, b9 = !b8.
+/// Gives the checksum word of these 10-bit words: the 9-bit sum, b9 = !b8. Why: each ANC packet ends with it.
 pub fn checksum(words: &[u16]) -> u16 {
     let s = words.iter().fold(0u16, |a, w| (a + (w & 0x1FF)) & 0x1FF);
     s | ((!(s >> 8) & 1) << 9)
 }
 
+/// Writes fields of any bit width into bytes, MSB first. Why: the RFC 8331 fields are not byte-aligned.
 struct BitWriter {
     out: Vec<u8>,
     acc: u64,
     n: u32,
 }
 impl BitWriter {
+    /// Gives an empty writer. Why: each payload body starts empty.
     fn new() -> Self {
         BitWriter { out: Vec::new(), acc: 0, n: 0 }
     }
+    /// Writes the low `bits` bits of `v`. Why: each RFC 8331 field has its own width.
     fn put(&mut self, v: u64, bits: u32) {
         self.acc = (self.acc << bits) | (v & ((1u64 << bits) - 1));
         self.n += bits;
@@ -73,9 +81,11 @@ impl BitWriter {
             self.out.push((self.acc >> self.n) as u8);
         }
     }
+    /// Gives the number of bits written. Why: align32 needs it.
     fn bits(&self) -> usize {
         self.out.len() * 8 + self.n as usize
     }
+    /// Writes zero bits to the next 32-bit boundary. Why: each ANC packet ends on a 32-bit boundary (word_align).
     fn align32(&mut self) {
         let pad = (32 - self.bits() % 32) % 32;
         if pad > 0 {
@@ -84,11 +94,13 @@ impl BitWriter {
     }
 }
 
+/// Reads fields of any bit width from bytes, MSB first. Why: the RFC 8331 fields are not byte-aligned.
 struct BitReader<'a> {
     b: &'a [u8],
     pos: usize,
 }
 impl BitReader<'_> {
+    /// Reads `bits` bits. Gives None at the end of the data. Why: each RFC 8331 field has its own width.
     fn get(&mut self, bits: usize) -> Option<u32> {
         if self.pos + bits > self.b.len() * 8 {
             return None;
@@ -101,12 +113,13 @@ impl BitReader<'_> {
         }
         Some(v)
     }
+    /// Skips to the next 32-bit boundary. Why: each ANC packet ends on a 32-bit boundary (word_align).
     fn align32(&mut self) {
         self.pos = self.pos.div_ceil(32) * 32;
     }
 }
 
-/// The RFC 8331 payload (no RTP header) of these ANC packets.
+/// Gives the RFC 8331 payload (no RTP header) of these ANC packets. Why: the generator sends one payload each frame.
 pub fn payload(esn: u16, field: u8, pkts: &[AncPacket]) -> Vec<u8> {
     let mut body = BitWriter::new();
     for p in pkts {
@@ -134,7 +147,9 @@ pub fn payload(esn: u16, field: u8, pkts: &[AncPacket]) -> Vec<u8> {
     out
 }
 
-/// A payload read back: its header and the ANC packets, each with its parity and checksum findings.
+/// A payload that was read: its header and the ANC packets, each with its parity and checksum results.
+///
+/// Why: the receiver counts truncated payloads and reads each packet.
 #[derive(Clone, Debug, Default)]
 pub struct Payload {
     pub esn: u16,
@@ -142,10 +157,13 @@ pub struct Payload {
     pub anc_count: u8,
     pub field: u8,
     pub packets: Vec<Decoded>,
-    /// the payload ended before ANC_Count packets were read
+    /// The payload ended before all ANC_Count packets were read.
     pub truncated: bool,
 }
 
+/// Reads an RFC 8331 payload (after the RTP header). Gives None when it is shorter than its 8-byte header.
+///
+/// Why: the receiver reads each datagram with it.
 pub fn parse_payload(b: &[u8]) -> Option<Payload> {
     if b.len() < 8 {
         return None;
@@ -202,8 +220,10 @@ pub fn parse_payload(b: &[u8]) -> Option<Payload> {
 
 // ─── RTP ───
 
+/// The length of an RTP header with no CSRC and no extension. Why: the header writer and reader use it.
 pub const RTP_HEADER: usize = 12;
 
+/// Gives a 12-byte RTP header (version 2). Why: the generator puts it before each payload.
 pub fn rtp_header(marker: bool, pt: u8, seq: u16, ts: u32, ssrc: u32) -> [u8; 12] {
     let mut h = [0u8; 12];
     h[0] = 0x80;
@@ -214,10 +234,14 @@ pub fn rtp_header(marker: bool, pt: u8, seq: u16, ts: u32, ssrc: u32) -> [u8; 12
     h
 }
 
-/// An RTP packet's header fields and its payload (after any CSRCs / extension, padding removed).
+/// The header fields of an RTP packet and its payload (after the CSRCs and the extension, with no padding).
+///
+/// Why: parse_rtp gives the receiver these fields.
 pub type Rtp<'a> = (bool, u8, u16, u32, u32, &'a [u8]);
 
-/// (marker, payload type, sequence, timestamp, ssrc, payload)
+/// Reads an RTP packet: (marker, payload type, sequence, timestamp, ssrc, payload). Gives None when it is not RTP v2.
+///
+/// Why: the receiver needs the payload type and the sequence to find gaps.
 pub fn parse_rtp(b: &[u8]) -> Option<Rtp<'_>> {
     if b.len() < RTP_HEADER || b[0] >> 6 != 2 {
         return None;
@@ -242,22 +266,26 @@ pub fn parse_rtp(b: &[u8]) -> Option<Rtp<'_>> {
     ))
 }
 
-// ─── what the packets say ───
+// ─── What the packets carry ───
 
 /// A frame rate: numerator / denominator, nominal whole frames, drop-frame timecode.
+///
+/// Why: the timecode and the CDP depend on the rate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rate {
     pub num: u64,
     pub den: u64,
 }
 impl Rate {
+    /// Gives the rate rounded up to whole frames (29.97 → 30). Why: timecode counts whole frames.
     pub fn nominal(&self) -> u32 {
         self.num.div_ceil(self.den) as u32
     }
+    /// Tells if the rate uses drop-frame timecode (29.97, 59.94). Why: SMPTE 12 drops frame numbers at these rates.
     pub fn drop_frame(&self) -> bool {
         self.den == 1001 && (self.nominal() == 30 || self.nominal() == 60)
     }
-    /// CEA-708 cdp_frame_rate
+    /// Gives the CEA-708 cdp_frame_rate code (29.97 for an unknown rate). Why: the CDP header carries it.
     pub fn cdp_code(&self) -> u8 {
         match (self.num, self.den) {
             (24000, 1001) => 1,
@@ -271,12 +299,13 @@ impl Rate {
             _ => 4,
         }
     }
+    /// Gives the rate as text ("25", "29.97"). Why: screens show the rate.
     pub fn label(&self) -> String {
         if self.den == 1 { format!("{}", self.num) } else { format!("{:.2}", self.num as f64 / self.den as f64) }
     }
 }
 
-/// Timecode: hours, minutes, seconds, frames, drop-frame.
+/// Timecode: hours, minutes, seconds, frames, drop-frame. Why: the ATC writer and reader use it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Tc {
     pub h: u8,
@@ -291,12 +320,20 @@ impl std::fmt::Display for Tc {
     }
 }
 
-/// SMPTE ST 12-2 ATC (DID 0x60, SDID 0x60): 16 UDWs, each carrying a nibble of the 64-bit timecode word in b4-b7
-/// (frames units, binary group 1, frames tens + flags, BG2, … hours tens + flags, BG8) and a distributed binary bit
-/// in b3 (UDW1-8: DBB1, the payload type, 0x01 = ATC_LTC).
+/// The DID of SMPTE ST 12-2 ATC (DID 0x60, SDID 0x60).
+///
+/// ATC has 16 UDWs. Each UDW carries a nibble of the 64-bit timecode word in b4-b7 (frames units, binary group 1,
+/// frames tens + flags, BG2, … hours tens + flags, BG8). It carries a distributed binary bit in b3 (UDW1-8: DBB1, the
+/// payload type, 0x01 = ATC_LTC).
+///
+/// Why: the generator writes the ATC, and the receiver finds it by DID and SDID.
 pub const ATC_DID: u8 = 0x60;
+/// The SDID of ST 12-2 ATC. Why: see ATC_DID.
 pub const ATC_SDID: u8 = 0x60;
 
+/// Gives the 16 ATC UDWs of a timecode (DBB1 = ATC_LTC, no binary groups).
+///
+/// Why: the tests write a timecode at any rate with it.
 pub fn atc_udw(tc: Tc) -> Vec<u8> {
     let nib = [
         tc.f % 10,
@@ -323,8 +360,11 @@ pub fn atc_udw(tc: Tc) -> Vec<u8> {
         .collect()
 }
 
-/// ATC from an LTC word as the TCG writes it (bits 0-63 a nibble a UDW, DBB1 ATC_LTC): the high rates' frame groups
-/// (bits 27, 43) ride along as they do in the LTC.
+/// Gives the ATC of an LTC word as the TCG writes it (bits 0-63, one nibble in each UDW, DBB1 ATC_LTC). The frame
+/// groups of the high rates (bits 27, 43) stay as they are in the LTC.
+///
+/// Why: the ATC must be the same word that the TCG writes (user, 2026-12-11: "this should always be the UTC 100 from
+/// the tcg").
 pub fn atc_from_word(bits: &[bool; 80]) -> Vec<u8> {
     let dbb1: u8 = 0x01;
     (0..16)
@@ -335,7 +375,9 @@ pub fn atc_from_word(bits: &[bool; 80]) -> Vec<u8> {
         .collect()
 }
 
-/// The frame in its group at the high rates: bit 27 (1) and bit 43 (2) of the word.
+/// Gives the frame in its group at the high rates: bit 27 (1) and bit 43 (2) of the word.
+///
+/// Why: at 100 fps the frame field holds the quad. The receiver needs these bits to show the true frame.
 pub fn atc_sub(udw: &[u8]) -> u8 {
     if udw.len() < 16 {
         return 0;
@@ -343,6 +385,9 @@ pub fn atc_sub(udw: &[u8]) -> u8 {
     ((udw[6] >> 7) & 1) | (((udw[10] >> 7) & 1) << 1)
 }
 
+/// Reads the timecode from 16 ATC UDWs. Gives None when there are fewer than 16.
+///
+/// Why: the receiver shows the timecode that comes.
 pub fn atc_read(udw: &[u8]) -> Option<Tc> {
     if udw.len() < 16 {
         return None;
@@ -357,11 +402,14 @@ pub fn atc_read(udw: &[u8]) -> Option<Tc> {
     })
 }
 
-/// CEA-708 caption distribution packet (DID 0x61, SDID 0x01) carrying CEA-608 field 1 bytes.
+/// The DID of the CEA-708 caption distribution packet (DID 0x61, SDID 0x01), which carries the CEA-608 field 1 bytes.
+///
+/// Why: the generator writes the CDP, and the receiver finds it by DID and SDID.
 pub const CDP_DID: u8 = 0x61;
+/// The SDID of the CEA-708 CDP. Why: see CDP_DID.
 pub const CDP_SDID: u8 = 0x01;
 
-/// cc_count per frame for a cdp_frame_rate (CEA-708 table)
+/// Gives the cc_count for each frame at a cdp_frame_rate (the CEA-708 table). Why: the CDP must carry this count.
 fn cc_count(rate: Rate) -> usize {
     match rate.cdp_code() {
         1 | 2 => 25,
@@ -372,22 +420,25 @@ fn cc_count(rate: Rate) -> usize {
     }
 }
 
-/// A CEA-608 byte with odd parity in b7.
+/// Gives a CEA-608 byte with odd parity in b7. Why: CEA-608 bytes carry odd parity.
 pub fn odd(b: u8) -> u8 {
     let b = b & 0x7F;
     if b.count_ones().is_multiple_of(2) { b | 0x80 } else { b }
 }
 
+/// Gives a CEA-708 CDP with one CEA-608 field 1 pair, a null field 2 pair and DTVCC padding, with its checksum.
+///
+/// Why: the generator sends the captions in a CDP, one pair each CDP.
 pub fn cdp(rate: Rate, seq: u16, cc1: [u8; 2]) -> Vec<u8> {
     let n = cc_count(rate);
     let mut v = vec![0x96, 0x69, 0, (rate.cdp_code() << 4) | 0x0F, 0x43];
     v.extend_from_slice(&seq.to_be_bytes());
     v.push(0x72);
     v.push(0xE0 | n as u8);
-    v.extend_from_slice(&[0xFC, odd(cc1[0]), odd(cc1[1])]); // field 1, valid
-    v.extend_from_slice(&[0xFD, 0x80, 0x80]); // field 2, null
+    v.extend_from_slice(&[0xFC, odd(cc1[0]), odd(cc1[1])]); // Field 1, valid.
+    v.extend_from_slice(&[0xFD, 0x80, 0x80]); // Field 2, null.
     for _ in 2..n {
-        v.extend_from_slice(&[0xFA, 0x00, 0x00]); // DTVCC padding, not valid
+        v.extend_from_slice(&[0xFA, 0x00, 0x00]); // DTVCC padding, not valid.
     }
     v.push(0x74);
     v.extend_from_slice(&seq.to_be_bytes());
@@ -399,7 +450,10 @@ pub fn cdp(rate: Rate, seq: u16, cc1: [u8; 2]) -> Vec<u8> {
     v
 }
 
-/// The CDP's sequence counter, whether its checksum adds up, and its valid field 1 608 byte pairs (parity removed).
+/// Reads a CDP: its sequence counter, if its checksum is correct, and its valid field 1 608 byte pairs (with no
+/// parity). Gives None when it is not a CDP.
+///
+/// Why: the receiver counts bad CDPs and builds the caption row from the pairs.
 pub fn cdp_read(udw: &[u8]) -> Option<(u16, bool, Vec<[u8; 2]>)> {
     if udw.len() < 11 || udw[0] != 0x96 || udw[1] != 0x69 {
         return None;
@@ -411,7 +465,7 @@ pub fn cdp_read(udw: &[u8]) -> Option<(u16, bool, Vec<[u8; 2]>)> {
     let mut pairs = Vec::new();
     while i < len {
         match udw[i] {
-            0x71 => i += 6,      // time code section
+            0x71 => i += 6,      // The time code section.
             0x72 => {
                 let n = (udw.get(i + 1)? & 0x1F) as usize;
                 for k in 0..n {
@@ -428,11 +482,15 @@ pub fn cdp_read(udw: &[u8]) -> Option<(u16, bool, Vec<[u8; 2]>)> {
     Some((seq, ok, pairs))
 }
 
-/// The user's metadata (DID 0x50, SDID 0x01: ST 291's "user application" type 2 range): UTF-8 text, up to 255 bytes.
+/// The DID of the user's metadata (DID 0x50, SDID 0x01: the "user application" type 2 range of ST 291). The metadata
+/// is UTF-8 text, max. 255 bytes.
+///
+/// Why: the generator writes the metadata, and the receiver finds it by DID and SDID.
 pub const TEXT_DID: u8 = 0x50;
+/// The SDID of the user's metadata. Why: see TEXT_DID.
 pub const TEXT_SDID: u8 = 0x01;
 
-/// What a DID / SDID is, for the screens.
+/// Gives the name of a DID / SDID. Why: the receiver's DID SDID list shows the name of each type.
 pub fn name_of(did: u8, sdid: u8) -> &'static str {
     match (did, sdid) {
         (0x60, 0x60) => "ATC TIMECODE",
@@ -455,8 +513,8 @@ mod tests {
 
     #[test]
     fn words_and_checksum() {
-        assert_eq!(word10(0x60), 0x260); // two ones: even, b8 0, b9 1
-        assert_eq!(word10(0x61), 0x161); // three ones: b8 1, b9 0
+        assert_eq!(word10(0x60), 0x260); // Two ones: even, b8 0, b9 1.
+        assert_eq!(word10(0x61), 0x161); // Three ones: b8 1, b9 0.
         assert!(parity_ok(word10(0xA5)) && !parity_ok(0xA5));
         let w = [word10(0x60), word10(0x60), word10(0x10)];
         let s = (0x260 & 0x1FF) + (0x260 & 0x1FF) + (word10(0x10) & 0x1FF);
@@ -484,7 +542,7 @@ mod tests {
     fn a_flipped_bit_is_caught() {
         let pkts = vec![AncPacket { c: false, line: 11, hoffset: 0, stream: None, did: TEXT_DID, sdid: TEXT_SDID, udw: b"WBS".to_vec() }];
         let mut b = payload(0, 0, &pkts);
-        b[14] ^= 0x08; // inside a user data word
+        b[14] ^= 0x08; // In a user data word.
         let d = &parse_payload(&b).unwrap().packets[0];
         assert!(d.parity_errors > 0 || !d.checksum_ok);
     }
@@ -513,7 +571,7 @@ mod atc_word_tests {
     #[test]
     fn tc100_word_reads_back() {
         let r = &wbs_generators::ltc::RATES[6];
-        // frame 87 at 100: quad 21, third in it (sub 3)
+        // Frame 87 at 100 fps: quad 21, frame 3 in the quad (sub 3).
         let tc = wbs_generators::ltc::Tc { h: 13, m: 45, s: 7, f: 87 };
         let u = atc_from_word(&wbs_generators::ltc::word(r, tc));
         let t = atc_read(&u).unwrap();

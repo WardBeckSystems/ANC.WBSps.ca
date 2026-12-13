@@ -1,20 +1,27 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Moving ASCII art for the ADG-40's ART key (user, 2026-12-12: "a bunch of random moving asci art as well"): two rows
-//! of 16, sent as one 32-character caption row and as the metadata, a random piece every 12 s.
+//! Moving ASCII art for the ADG-40's ART key (user, 2026-12-12: "a bunch of random moving asci art as well").
 //!
-//! Only characters CEA-608 carries as themselves: letters, digits, space and ! " # $ % & ' ( ) + , - . / : ; < = > ? @ [ ]
-//! (608 swaps * \ ^ _ ` { | } ~ for accented letters).
+//! A frame is two rows of 16 characters. The generator sends it as one 32-character caption row and as the
+//! metadata. A random piece plays for 12 s.
+//!
+//! The art uses only the characters that CEA-608 carries as themselves: letters, digits, space and
+//! ! " # $ % & ' ( ) + , - . / : ; < = > ? @ [ ]. (608 replaces * \ ^ _ ` { | } ~ with accented letters.)
+//!
+//! Why a separate file: the art is one job, apart from the generator. Used by gen.rs (the frames) and lib.rs (NAMES
+//! in the status).
 
-/// Columns in a row; a frame is two rows.
+/// The number of columns in a row. A frame is two rows. Why: two rows of 16 fill one 32-character 608 caption row.
 pub const W: usize = 16;
 
-/// The pieces, by name (the face's tooltip says which is running).
+/// The names of the pieces. Why: the face's tooltip shows which pieces play.
 pub const NAMES: [&str; 10] = ["FISH", "BALL", "TRAIN", "WAVE", "ROCKET", "METERS", "WALKER", "SNAKE", "RAIN", "SCANNER"];
 
+/// Gives an empty frame (spaces). Why: each frame starts empty.
 fn blank() -> [[u8; W]; 2] {
     [[b' '; W]; 2]
 }
 
+/// Writes `s` into a row from column `col`, and clips it at the edges. Why: the pieces move in and out of the frame.
 fn put(g: &mut [[u8; W]; 2], row: usize, col: i64, s: &str) {
     for (i, c) in s.bytes().enumerate() {
         let x = col + i as i64;
@@ -24,7 +31,7 @@ fn put(g: &mut [[u8; W]; 2], row: usize, col: i64, s: &str) {
     }
 }
 
-/// A cheap repeatable hash: the same step always draws the same frame.
+/// Gives a fast, repeatable hash. Why: the same step always draws the same frame.
 fn h(a: u64) -> u64 {
     let mut x = a.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03;
     x ^= x >> 31;
@@ -32,14 +39,16 @@ fn h(a: u64) -> u64 {
     x ^ (x >> 29)
 }
 
-/// Piece `p` at step `t`: 32 characters, row one then row two.
+/// Gives piece `p` at step `t`: 32 characters, row one then row two.
+///
+/// Why: the generator sends this text as the caption row and as the metadata.
 pub fn frame(p: usize, t: u64) -> String {
     let mut g = blank();
     let span = W as i64 + 8;
     let along = |speed: u64| (t / speed) as i64 % span - 4;
     match p % NAMES.len() {
         0 => {
-            // a fish swimming right, its bubbles rising behind
+            // A fish swims to the right. Its bubbles rise behind it.
             let x = along(1);
             put(&mut g, 1, x, "><(('>");
             if t.is_multiple_of(2) {
@@ -49,7 +58,7 @@ pub fn frame(p: usize, t: u64) -> String {
             }
         }
         1 => {
-            // a ball bouncing between the walls, up and down
+            // A ball bounces between the walls, up and down.
             let x = (t % 28) as i64;
             let x = if x < 14 { x + 1 } else { 28 - x };
             g[0][0] = b'['; g[1][0] = b'[';
@@ -57,30 +66,30 @@ pub fn frame(p: usize, t: u64) -> String {
             put(&mut g, (t % 2) as usize, x, "O");
         }
         2 => {
-            // a train going left, smoke over the engine
+            // A train goes to the left, with smoke above the engine.
             let x = W as i64 - (t as i64 % (W as i64 + 16));
             put(&mut g, 1, x, "[]o=[]=[]=[]=[]");
             put(&mut g, 0, x + 1 + (t % 2) as i64, "()");
         }
         3 => {
-            // a wave rolling along
+            // A wave rolls along.
             const UP: &[u8] = b".-'\"'-.  ";
             for c in 0..W {
-                // the wave's crests on row one, its troughs on row two
+                // The crests of the wave are on row one, its troughs on row two.
                 let k = (c + t as usize) % 9;
                 g[0][c] = if (2..=4).contains(&k) { UP[k] } else { b' ' };
                 g[1][c] = if (2..=4).contains(&k) { b' ' } else { UP[k] };
             }
         }
         4 => {
-            // a rocket going up the row, its flame flickering
+            // A rocket moves along the row. Its flame flickers.
             let x = along(1);
             put(&mut g, 0, x, "=>");
             put(&mut g, 0, x - 3, if t.is_multiple_of(2) { ")))" } else { "))" });
             put(&mut g, 1, x - 6, ". . ");
         }
         5 => {
-            // two meters dancing
+            // Two meters move up and down.
             for row in 0..2 {
                 let lev = (h(t * 2 + row as u64) % 13) as usize + 1;
                 g[row][0] = if row == 0 { b'L' } else { b'R' };
@@ -90,13 +99,13 @@ pub fn frame(p: usize, t: u64) -> String {
             }
         }
         6 => {
-            // someone walking across, waving
+            // A person walks across and waves.
             let x = along(1);
             put(&mut g, 0, x, if t.is_multiple_of(2) { "o/" } else { "o-" });
             put(&mut g, 1, x - 1, if t.is_multiple_of(2) { "/(" } else { "/)" });
         }
         7 => {
-            // a snake going round both rows
+            // A snake goes around both rows.
             let n = 2 * W as u64;
             for k in 0..7u64 {
                 let i = (t + n - k) % n;
@@ -105,10 +114,10 @@ pub fn frame(p: usize, t: u64) -> String {
             }
         }
         8 => {
-            // rain falling
+            // Rain falls.
             for row in 0..2 {
                 for c in 0..W {
-                    // a drop on row one this step is on row two the next
+                    // A drop on row one at this step is on row two at the next step.
                     if h((t + 1 - row as u64) * 64 + c as u64).is_multiple_of(5) {
                         g[row][c] = if row == 0 { b'\'' } else { b'.' };
                     }
@@ -116,7 +125,7 @@ pub fn frame(p: usize, t: u64) -> String {
             }
         }
         _ => {
-            // a scanner light sweeping back and forth
+            // A scanner light moves back and forth.
             let k = (t % 26) as i64;
             let x = if k < 13 { k } else { 26 - k };
             put(&mut g, 0, x, "<==>");
@@ -126,8 +135,9 @@ pub fn frame(p: usize, t: u64) -> String {
     g.iter().map(|r| String::from_utf8_lossy(r).into_owned()).collect()
 }
 
-/// Which piece plays at `secs` (seconds since the epoch, or any clock), a different one every 12 s; `lane` keeps the
-/// caption and the metadata on different pieces.
+/// Gives the piece that plays at `secs` (seconds since the epoch, or any clock). The piece changes each 12 s.
+///
+/// Why: `lane` keeps the caption and the metadata on different pieces.
 pub fn piece_at(secs: u64, lane: u64) -> usize {
     let a = (h(secs / 12 + lane * 7919) % NAMES.len() as u64) as usize;
     if lane == 0 {

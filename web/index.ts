@@ -1,22 +1,26 @@
 /*! Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). */
 /**
- * The ANC rack (MOIP → ANC; user, 2026-12-11: "an AnC data receiver module … and an anc data generator that
+ * The face of the ANC rack (MOIP → ANC): the ADG-40 generator and the ADR-40 receiver, and their clicks.
+ *
+ * The user asked for it (user, 2026-12-11: "an AnC data receiver module … and an anc data generator that
  * generates a meta data payload over SMPTE ST 2110-40 payloads … make two new modules").
  *
- * ADG-40, the generator
- *   SEND       sends one ST 2110-40 packet a frame (lit: sending), announced over SAP
- *   TC CC META ART  what it carries: ATC timecode, CEA-608 captions, the metadata; ART = random moving ASCII art in
- *              place of the caption and the metadata (user, 2026-12-12: "a bunch of randome moving asci art as well")
- *   TC100 UTC  the timecode, always the TCG's (user, 2026-12-11: "this should always be the UTC 100 from the tcg")
- *   CAPTION · METADATA  what goes out; click (tap) either to type into a box in its place (user, 2026-12-12: "in the
- *              caption and meta data I would like to be able to type into a box"); ENTER or leaving it keeps it, Escape
- *              leaves it as it was. METADATA typed empty = the song playing (user, 2026-12-11)
- * ADR-40, the receiver
- *   SOURCE     the stream it takes: an ST 2110-40 stream Discovery heard, or this Tap's own ADG-40 (a click lists them)
- *   RECEIVE    joins it; the lamp green while packets come, red on errors
- *   TIMECODE · CAPTION · METADATA   what came
- *   DIDs       every DID / SDID heard, its lamp lit while it comes, its count
- *   SEQ PAR SUM  sequence gaps, parity and checksum errors
+ * ADG-40, the generator:
+ * - SEND: sends one ST 2110-40 packet each frame (lit: it sends). Discovery announces it over SAP.
+ * - TC, CC, META, ART: what it carries: ATC timecode, CEA-608 captions, the metadata. ART puts random moving ASCII art
+ *   in place of the caption and the metadata (user, 2026-12-12: "a bunch of randome moving asci art as well").
+ * - TC100 UTC: the timecode. It is always the TCG's (user, 2026-12-11: "this should always be the UTC 100 from the tcg").
+ * - CAPTION, METADATA: what goes out. Click (tap) one to type into a box in its place (user, 2026-12-12: "in the
+ *   caption and meta data I would like to be able to type into a box"). ENTER or a click elsewhere keeps the text.
+ *   Escape keeps the old text. An empty METADATA sends the song that plays (user, 2026-12-11).
+ *
+ * ADR-40, the receiver:
+ * - SOURCE: the stream that it takes: an ST 2110-40 stream that Discovery heard, or this Tap's own ADG-40. A click
+ *   shows the list.
+ * - RECEIVE: joins the stream. The lamp is green while packets come, and red on errors.
+ * - TIMECODE, CAPTION, METADATA: what came.
+ * - DID SDID: each DID / SDID that came, with its count. Its lamp is lit while it comes.
+ * - SEQ, PAR, SUM: sequence gaps, parity errors and checksum errors.
  */
 
 import { registerApiHover, type ApiTarget } from '../../src/app/api-hover';
@@ -24,24 +28,30 @@ import { dotName, dotRow, twoLines } from '../../src/views/xtm/lib/dot-name';
 import { openDotMenu, dotMenuOpenFrom, closeDotMenu, type DotChoice } from '../../src/views/xtm/lib/dot-select';
 import { anc } from './anc';
 
+/** Escapes text for HTML. Why: names and captions come from the network. */
 const esc = (v: unknown): string =>
   String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+/** The characters in a screen row. Why: the screens and art.rs use 16 columns. */
 const COLS = 16;
-/** a caption or the metadata: two rows of the screen */
+/** Gives a caption or the metadata as two rows of the screen. Why: both screens show two rows. */
 const two = (text: string): string => `<span class="anc-two">${rows(text).map((t) => (art(text) ? dotRow(t, COLS, 'yellow') : dotName(t || ' ', COLS, '', 'yellow'))).join('')}</span>`;
-/** ART's frames: two rows of 16 run together, their spaces the picture (art.rs) */
+/** Tells if the text is an ART frame: two rows of 16 together, with spaces in the picture (art.rs). Why: art must not wrap at spaces. */
 const art = (t: string): boolean => t.length === 2 * COLS && /\s{2}/.test(t);
+/** Gives the two rows of a text: an ART frame cut at 16, else the text wrapped at words. Why: two() draws these rows. */
 const rows = (t: string): [string, string] => (art(t) ? [t.slice(0, COLS), t.slice(COLS)] : twoLines(t, COLS));
-/** the screens that type: which field, its limit, what it says when empty */
+/** The screens that take typed text: the field, its limit, the text when empty. Why: type() makes the box from it. */
 const TYPED = { caption: { max: 32, empty: 'NONE' }, text: { max: 255, empty: 'THE SONG' } } as const;
+/** A field that takes typed text. */
 type Typed = keyof typeof TYPED;
-/** the receiver's own generator, as a source */
+/** The value of this Tap's own generator in the SOURCE list. Why: it has no Discovery key. */
 const OWN = '@own';
 
+/** Gives the HTML of a latching key. Why: each key of both modules has the same markup. */
 function key(on: boolean, data: string, label: string, title: string, disabled = false): string {
   return `<button type="button" class="wbs-key${on ? ' active' : ''}" ${data} aria-pressed="${on}" title="${esc(title)}"${disabled ? ' disabled' : ''}>${label}</button>`;
 }
 
+/** Gives the HTML of the ADG-40. Why: render() draws it from the last reply. */
 function genHtml(): string {
   const g = anc.a.gen, on = anc.online;
   const idle = on ? '' : ' ir-idle';
@@ -70,6 +80,7 @@ function genHtml(): string {
   </section>`;
 }
 
+/** Gives the HTML of the ADR-40. Why: render() draws it from the last reply. */
 function rxHtml(): string {
   const r = anc.a.rx, on = anc.online;
   const idle = on ? '' : ' ir-idle';
@@ -102,15 +113,21 @@ function rxHtml(): string {
   </section>`;
 }
 
-/** Is the receiver on this Tap's own generator? */
+/** Tells if the receiver takes this Tap's own generator. Why: SOURCE then shows ADG-40, not a group. */
 function isOwn(): boolean {
   const { gen, rx } = anc.a;
   return !rx.src && ((rx.group === gen.group && rx.port === gen.port) || (rx.group === '127.0.0.1' && rx.port === gen.port));
 }
 
+/**
+ * The ANC rack in the XTM: draws the two modules and handles their clicks.
+ *
+ * Why: the XTM mounts it on MOIP → ANC.
+ */
 export class AncView {
   constructor(private el: HTMLElement) {}
 
+  /** Starts the poll, draws the rack and adds the click, key and API hover handlers. Why: the XTM calls it once. */
   build(): this {
     anc.onChange(() => this.render());
     anc.watch(this.el);
@@ -121,11 +138,13 @@ export class AncView {
     return this;
   }
 
+  /** Draws the rack. It waits while a menu, a keyboard or a typed box is open. Why: a redraw must not close them. */
   private render(): void {
     if (document.querySelector('.dm-menu, .dm-kbd') || this.el.querySelector('.anc-type')) return;
     this.el.innerHTML = `<div class="wbs-bay ir-bay anc-bay">${genHtml()}${rxHtml()}</div>`;
   }
 
+  /** Handles a click or a key on a key, a screen or SOURCE. Why: each control of the face acts through it. */
   private click(e: Event): void {
     if (!anc.online) return;
     const t = e.target as HTMLElement;
@@ -153,7 +172,12 @@ export class AncView {
     }
   }
 
-  /** The screen becomes a box to type in (a finger's on-screen keyboard comes up with it); ENTER or leaving keeps it. */
+  /**
+   * Puts a box to type in, in the place of the screen. On a touch screen, the on-screen keyboard comes up.
+   * ENTER or a click elsewhere keeps the text.
+   *
+   * Why: the user asked to type the caption and the metadata into a box (user, 2026-12-12).
+   */
   private type(screen: HTMLElement, field: Typed): void {
     const box = document.createElement('input');
     box.type = 'text';
@@ -184,6 +208,7 @@ export class AncView {
     box.select();
   }
 
+  /** Gives the API call of the control under the pointer, or null. Why: the API hover shows it (src/app/api-hover). */
   private apiOf(el: Element): ApiTarget | null {
     if (!this.el.contains(el)) return null;
     const h = el as HTMLElement;
