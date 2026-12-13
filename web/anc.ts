@@ -8,9 +8,10 @@
  */
 
 import { ShownTimer } from '../../src/modules/visible-loop';
+import { tapBase } from '../../src/core/tap-base';
 
 /** The address of the local Tap. Why: the Tap serves /api/anc on this port. */
-const DAEMON = 'http://localhost:8467';
+const DAEMON = tapBase();
 
 /** The generator's part of GET /api/anc. Why: the face draws the ADG-40 from it. */
 export interface AncGen {
