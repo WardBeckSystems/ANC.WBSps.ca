@@ -280,7 +280,7 @@ pub(crate) fn gen_loop() {
 /// Opens the generator's UDP socket: multicast TTL (WBS_AES67_TTL, default 16), loopback on, the host's interface.
 ///
 /// Why: the receiver on the same Tap must hear the generator (loopback), and the TTL must match the AES67 senders.
-fn out_socket() -> std::io::Result<UdpSocket> {
+pub(crate) fn out_socket() -> std::io::Result<UdpSocket> {
     let s = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
     s.set_multicast_ttl_v4(std::env::var("WBS_AES67_TTL").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(16))?;
     s.set_multicast_loop_v4(true)?;

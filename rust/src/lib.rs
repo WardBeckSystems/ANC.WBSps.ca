@@ -7,6 +7,7 @@
 //! This file holds the shared constants, the API, the devices list and the start. Other files:
 //! - gen.rs: the ADG-40 generator.
 //! - rx.rs: the ADR-40 receiver.
+//! - chat.rs: the ADC-40 ANC chat room (ANC.WBSps.ca#1).
 //! - store.rs: the settings in anc.json.
 //! - st2110_40.rs: the RFC 8331 writer and reader, ATC and CDP.
 //! - art.rs: the moving ASCII art of the ART key.
@@ -35,18 +36,25 @@
 //! comes: the packets each second, each DID / SDID with its count and line, the timecode, the captions and the
 //! metadata. It also counts the errors: RTP sequence gaps, parity and checksum errors, and truncated payloads.
 //!
+//! ADC-40, the chat room, is me and five talkers. Each line goes out as an ANC packet (DID 0x50 / SDID 0x02) to
+//! 239.40.<host octet 4>.2:5040, ten times in about 1 s. Each seat listens to one talker's stream and drops the
+//! repeats. Every line goes into the Tap's log and anc-chat.jsonl beside it (chat.rs).
+//!
 //! API:
-//! - GET  /api/anc: {gen: {…}, rx: {…}, sources: [{key, name}]}
+//! - GET  /api/anc: {gen: {…}, rx: {…}, chat: {…}, sources: [{key, name}]}
 //! - POST /api/anc: {gen: {enable, name, caption, text, art, meters, tc, cc, meta, group, port}} | {rx: {enable, src, group, port, clear}}
+//!   | {chat: {enable, name, line, clear, seats: [{src, name, group, port} | null, …]}}
 
 pub mod art;
+mod chat;
 mod gen;
 pub mod plugin;
 mod rx;
 pub mod st2110_40;
 mod store;
 
-pub use gen::{announce, gen_sdp, tc100};
+pub use chat::chat_group;
+pub use gen::{gen_sdp, tc100};
 pub use plugin::plug;
 pub use rx::{sdp_dest, sdp_fps};
 
@@ -115,6 +123,7 @@ pub fn status() -> Value {
     json!({
         "gen": gen::gen_json(),
         "rx": rx::rx_json(),
+        "chat": chat::chat_json(),
         "sources": rx::anc_sources().iter().map(|s| json!({"key": s["key"], "name": s["name"], "protocol": s["protocol"]})).collect::<Vec<_>>(),
     })
 }
@@ -124,14 +133,25 @@ pub fn status() -> Value {
 ///
 /// Why: the Tap's plugin list, Discovery and the NMOS modules show each device of each plugin.
 pub fn devices() -> Vec<wbs_plugin::Device> {
-    vec![gen::device(), rx::device()]
+    vec![gen::device(), rx::device(), chat::device()]
 }
 
-/// Tells if this POST /api/anc body turns the generator on (`gen.enable: true`). The receiver is never a start.
+/// Makes the announcements of the generator and the chat room current (none while off or refused).
+///
+/// Why: a POST, the start, the SAP thread and a change of the install profile call it.
+pub fn announce() {
+    gen::announce();
+    chat::announce();
+}
+
+/// Tells if this POST /api/anc body starts a sender: the generator on (`gen.enable: true`), the chat room on
+/// (`chat.enable: true`) or a chat line (which turns the room on). The receiver is never a start.
 ///
 /// Why: the plugin refuses a start while the install profile allows no transmitter.
 pub fn would_start(o: &Map<String, Value>) -> bool {
-    o.get("gen").and_then(|g| g.get("enable")).and_then(Value::as_bool) == Some(true)
+    let on = |k: &str| o.get(k).and_then(|g| g.get("enable")).and_then(Value::as_bool) == Some(true);
+    let line = o.get("chat").and_then(|c| c.get("line")).and_then(Value::as_str).is_some_and(|t| !t.trim().is_empty());
+    on("gen") || on("chat") || line
 }
 
 /// Applies POST /api/anc to the generator and the receiver, saves the settings and gives the new status.
@@ -145,17 +165,22 @@ pub fn post(o: &Map<String, Value>) -> Result<Value, String> {
     if let Some(r) = o.get("rx").and_then(Value::as_object) {
         rx::rx_post(r)?;
     }
+    if let Some(c) = o.get("chat").and_then(Value::as_object) {
+        chat::chat_post(c)?;
+        chat::announce();
+    }
     store::save();
     Ok(status())
 }
 
-/// Loads the saved settings, then starts the generator, receiver, song and SAP threads.
+/// Loads the saved settings, then starts the generator, receiver, chat room, song and SAP threads.
 ///
 /// Why: the plugin calls it once when the Tap starts.
 pub fn start() {
     store::load();
     let _ = std::thread::Builder::new().name("anc-gen".into()).spawn(gen::gen_loop);
     let _ = std::thread::Builder::new().name("anc-rx".into()).spawn(rx::rx_loop);
+    let _ = std::thread::Builder::new().name("anc-chat".into()).spawn(chat::chat_loop);
     let _ = std::thread::Builder::new().name("anc-song".into()).spawn(gen::song_loop);
     // Announce again each 30 s: Discovery waits some time before it announces anything.
     let _ = std::thread::Builder::new().name("anc-sap".into()).spawn(|| loop {
@@ -169,12 +194,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_generator_on_is_a_start() {
+    fn only_a_sender_on_is_a_start() {
         let m = |s: &str| serde_json::from_str::<Map<String, Value>>(s).unwrap();
         assert!(would_start(&m(r#"{"gen": {"enable": true}}"#)));
         assert!(!would_start(&m(r#"{"gen": {"enable": false}}"#)));
         assert!(!would_start(&m(r#"{"gen": {"caption": "X"}}"#)));
         assert!(!would_start(&m(r#"{"rx": {"enable": true}}"#)));
+        assert!(would_start(&m(r#"{"chat": {"enable": true}}"#)));
+        assert!(would_start(&m(r#"{"chat": {"line": "STAND BY"}}"#)));
+        assert!(!would_start(&m(r#"{"chat": {"line": "  "}}"#)));
+        assert!(!would_start(&m(r#"{"chat": {"name": "ME", "seats": [{"src": "@own"}]}}"#)));
     }
 
     #[test]

@@ -12,9 +12,9 @@ The command uses [test/module-test.json](test/module-test.json). It checks these
 
 | Check | What it checks |
 |---|---|
-| `cargo test -p wbs-anc` | The RFC 8331 round trip. A flipped bit is found. The RTP header round trip. Drop-frame timecode. The CDP round trip and a caption row. The TC100 LTC word as ATC. The SDP rate and group. A generator frame that the receiver reads back. Each ART frame is two rows of 608-safe characters. Only `gen.enable: true` is a start. The devices list (ADG-40, ADR-40). |
-| The XTM, headless, on MOIP → ANC | 2 modules (ADG-40, ADR-40): one `.anc-gen` and one `.anc-rx` |
-| `GET /api/anc` (only when the Tap answers) | The keys `gen`, `rx`, `sources` |
+| `cargo test -p wbs-anc` | The RFC 8331 round trip. A flipped bit is found. The RTP header round trip. Drop-frame timecode. The CDP round trip and a caption row. The TC100 LTC word as ATC. The SDP rate and group. A generator frame that the receiver reads back. Each ART frame is two rows of 608-safe characters. Only a sender on (`gen.enable`, `chat.enable`, a chat line) is a start. The devices list (ADG-40, ADR-40, ADC-40). The chat line round trip with UTF-8, and the 255-byte cap on a character. Repeats and presence packets are not new lines. A line repeats ten times, then presence. A seat survives the save and the load. The log line and the transcript file. A line sent on loopback is heard once on a seat. |
+| The XTM, headless, on MOIP → ANC | 3 modules (ADG-40, ADR-40, ADC-40): one `.anc-gen`, one `.anc-rx`, one `.anc-chat` with six `.anc-seat` rows |
+| `GET /api/anc` (only when the Tap answers) | The keys `gen`, `rx`, `chat`, `sources` |
 
 ## Test by hand
 
@@ -27,5 +27,11 @@ The command uses [test/module-test.json](test/module-test.json). It checks these
 5. Push ART. Make sure that both screens show moving ASCII art.
 6. In Wireshark with the NEO dissector (payload type 100), make sure that the packets decode as ST 2110-40 with
    valid checksums.
+7. On the ADC-40, click row 2 and pick THIS TAP. Click row 1's line, type a line and press ENTER. Make sure that
+   CHAT comes on, row 1 shows the line, row 2 shows it with its lamp lit, and the transcript shows it once.
+8. Make sure that the Tap's log has one `anc-chat` line for each line said and heard, and that `anc-chat.jsonl` beside
+   the log has the same lines.
+9. On a second Tap, pick the first Tap's room (its SAP name ends in CHAT) on a seat. Say a line on each Tap. Make sure
+   that each hears the other's line once.
 
 Last test by hand: not recorded.

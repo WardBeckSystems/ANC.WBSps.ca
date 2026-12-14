@@ -489,6 +489,11 @@ pub fn cdp_read(udw: &[u8]) -> Option<(u16, bool, Vec<[u8; 2]>)> {
 pub const TEXT_DID: u8 = 0x50;
 /// The SDID of the user's metadata. Why: see TEXT_DID.
 pub const TEXT_SDID: u8 = 0x01;
+/// The SDID of an ADC-40 chat line (DID 0x50, SDID 0x02, the same user range as the metadata). Its UDW: the line's
+/// sequence (u16, big end), the length of the talker's name (u8), the name, then the UTF-8 text; max. 255 bytes.
+///
+/// Why: the chat room (chat.rs) writes and reads its lines by this DID / SDID, apart from the ADG-40's metadata.
+pub const CHAT_SDID: u8 = 0x02;
 
 /// Gives the name of a DID / SDID. Why: the receiver's DID SDID list shows the name of each type.
 pub fn name_of(did: u8, sdid: u8) -> &'static str {
@@ -502,6 +507,7 @@ pub fn name_of(did: u8, sdid: u8) -> &'static str {
         (0x43, 0x02) => "OP-47 SDP",
         (0x43, 0x03) => "OP-47 VANC",
         (0x45, _) => "AUDIO METADATA",
+        (0x50, 0x02) => "ANC CHAT",
         (0x50..=0x5F, _) => "USER DATA",
         _ => "OTHER",
     }

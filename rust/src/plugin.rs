@@ -19,7 +19,7 @@ impl Plugin for AncPlugin {
         crate::devices()
     }
     fn start(&self) {
-        // When the install profile changes transmit, withdraw or make again the generator's announcement. The sender
+        // When the install profile changes transmit, withdraw or make again the generator's and the chat room's announcements. The sender
         // loop follows the profile without help.
         wbs_common::profile::on_change(|old, new| {
             if old.transmit != new.transmit {
@@ -66,6 +66,9 @@ pub fn params() -> Vec<wbs_plugin::params::Param> {
         Param::boolean(M, "anc/gen/meters", "ADG-40 · METERS (the main meters' L and R)").read(A, "/gen/meters").write(A, r#"{"gen": {"meters": $v}}"#),
         Param::boolean(M, "anc/rx/enable", "ADR-40 · RECEIVE").read(A, "/rx/enable").write(A, r#"{"rx": {"enable": $v}}"#),
         Param::text(M, "anc/rx/src", "ADR-40 · SOURCE").read(A, "/rx/src").write(A, r#"{"rx": {"src": $v}}"#),
+        Param::boolean(M, "anc/chat/enable", "ADC-40 · CHAT ON").read(A, "/chat/enable").write(A, r#"{"chat": {"enable": $v}}"#).on_air(),
+        Param::text(M, "anc/chat/name", "ADC-40 · MY NAME").read(A, "/chat/name").write(A, r#"{"chat": {"name": $v}}"#),
+        Param::text(M, "anc/chat/line", "ADC-40 · SAY (a chat line)").read(A, "/chat/line").write(A, r#"{"chat": {"line": $v}}"#).on_air(),
     ]
 }
 
@@ -74,11 +77,12 @@ mod tests {
     use wbs_plugin::Plugin;
 
     #[test]
-    fn devices_are_the_generator_and_the_receiver() {
+    fn devices_are_the_generator_the_receiver_and_the_chat_room() {
         let d = super::AncPlugin.devices();
         let ids: Vec<(&str, &str)> = d.iter().map(|d| (d.id.as_str(), d.kind.as_str())).collect();
-        assert_eq!(ids, [("adg-40", "anc-generator"), ("adr-40", "anc-receiver")]);
+        assert_eq!(ids, [("adg-40", "anc-generator"), ("adr-40", "anc-receiver"), ("adc-40", "anc-chat")]);
         assert_eq!(d[0].extra["port"], crate::DEFAULT_PORT);
         assert_eq!(d[1].extra["group"], crate::default_group().to_string());
+        assert_eq!(d[2].extra["group"], crate::chat_group().to_string());
     }
 }

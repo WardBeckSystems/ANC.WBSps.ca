@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The settings of the generator and the receiver in anc.json, beside the Tap's log.
+//! The settings of the generator, the receiver and the chat room in anc.json, beside the Tap's log.
 //!
 //! Why a separate file: the save and the load are one job, apart from the generator and the receiver. Used by
 //! lib.rs (post() saves, start() loads).
@@ -7,6 +7,7 @@
 use serde_json::{json, Value};
 use std::net::Ipv4Addr;
 
+use crate::chat::{load_json, room, save_json};
 use crate::gen::{gen, gen_post};
 use crate::rx::rx;
 use crate::{lock, DEFAULT_PORT};
@@ -23,10 +24,12 @@ pub(crate) fn save() {
     let v = {
         let g = lock(gen());
         let r = lock(rx());
+        let chat = save_json(&lock(room()));
         json!({
             "gen": {"enable": g.enable, "name": g.name, "caption": g.caption, "text": g.text, "art": g.art, "meters": g.meters,
                     "tc": g.tc, "cc": g.cc, "meta": g.meta, "group": g.group, "port": g.port},
             "rx": {"enable": r.enable, "src": r.src, "src_name": r.src_name, "group": r.group, "port": r.port},
+            "chat": chat,
         })
     };
     if let Err(e) = std::fs::write(file(), serde_json::to_string_pretty(&v).unwrap_or_default()) {
@@ -51,6 +54,9 @@ pub(crate) fn load() {
                 rr.group = g.into();
             }
             rr.port = r.get("port").and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok()).filter(|p| *p > 0).unwrap_or(DEFAULT_PORT);
+        }
+        if v["chat"].is_object() {
+            load_json(&mut lock(room()), &v["chat"]);
         }
     }
 }

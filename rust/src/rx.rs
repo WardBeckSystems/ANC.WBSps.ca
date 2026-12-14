@@ -172,7 +172,7 @@ fn clear_counts(r: &mut Rx) {
 /// Opens a UDP socket on the port and joins the group on each interface. The read timeout is 250 ms.
 ///
 /// Why: the receiver must hear the group on any interface, and the receive thread must see a change of settings soon.
-fn in_socket(group: Ipv4Addr, port: u16) -> std::io::Result<UdpSocket> {
+pub(crate) fn in_socket(group: Ipv4Addr, port: u16) -> std::io::Result<UdpSocket> {
     let s = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
     s.set_reuse_address(true)?;
     wbs_sys::reuse_port(&s);

@@ -22,12 +22,21 @@
  * - TIMECODE, CAPTION, METADATA: what came.
  * - DID SDID: each DID / SDID that came, with its count. Its lamp is lit while it comes.
  * - SEQ, PAR, SUM: sequence gaps, parity errors and checksum errors.
+ *
+ * ADC-40, the ANC chat room (ANC.WBSps.ca#1): me and five talkers.
+ * - CHAT: the room on (lit: it sends my presence and listens on the seats). Saying a line turns it on.
+ * - Row 1 (me): my name on yellow, my last line. A click on the line opens the dot keyboard to type a line; ENTER
+ *   says it. A click on the name opens the keyboard to rename me.
+ * - Rows 2-6 (the talkers): each talker's name on yellow, a lamp (lit when a line came in the last few seconds) and
+ *   the last line. A click picks the seat's source: an ST 2110-40 stream that Discovery heard, this Tap, or none.
+ * - Under the rows: the transcript, the last lines with their TC100 timecode. The Tap logs every line.
  */
 
 import { registerApiHover, type ApiTarget } from '../../src/app/api-hover';
 import { dotName, dotRow, twoLines } from '../../src/views/xtm/lib/dot-name';
 import { openDotMenu, dotMenuOpenFrom, closeDotMenu, type DotChoice } from '../../src/views/xtm/lib/dot-select';
-import { anc } from './anc';
+import { openDotKeyboard } from '../../src/views/xtm/lib/dot-keyboard';
+import { anc, say, setSeat, type ChatSeat } from './anc';
 
 /** Escapes text for HTML. Why: names and captions come from the network. */
 const esc = (v: unknown): string =>
@@ -46,6 +55,16 @@ const TYPED = { caption: { max: 32, empty: 'NONE' }, text: { max: 255, empty: 'T
 type Typed = keyof typeof TYPED;
 /** The value of this Tap's own generator in the SOURCE list. Why: it has no Discovery key. */
 const OWN = '@own';
+/** The characters of a name on the room's yellow labels. Why: a user label is 8 characters (yellow-user-labels). */
+const NAME_COLS = 8;
+/** The characters of a line on a room row. */
+const LINE_COLS = 20;
+/** The characters that the keyboard takes for a line: two rows of the transcript. */
+const LINE_MAX = 40;
+/** The seconds that a seat's lamp stays lit after a line. */
+const LIT_S = 5;
+/** The transcript lines that the face shows. */
+const LOG_ROWS = 12;
 
 /** Gives the HTML of a latching key. Why: each key of both modules has the same markup. */
 function key(on: boolean, data: string, label: string, title: string, disabled = false): string {
@@ -115,6 +134,45 @@ function rxHtml(): string {
   </section>`;
 }
 
+/** Gives one row of the room: the lamp, the yellow name and the last line. Why: chatHtml() draws six of them. */
+function seatRow(i: number, name: string, line: string, lit: boolean, live: boolean, title: string): string {
+  const me = i === 0;
+  return `<div class="anc-seat${me ? ' anc-me' : ''}" ${me ? '' : `data-anc-seat="${i - 1}" role="button" tabindex="0"`} title="${esc(title)}">
+    <i class="anc-lamp anc-seat-lamp${lit ? ' lit' : ''}"></i>
+    <span class="anc-screen anc-seat-name"${me ? ' data-anc-me="name" role="button" tabindex="0" title="My name: click to rename"' : ''}>${dotName(name || (me ? 'ME' : '—'), NAME_COLS, '', 'yellow')}</span>
+    <span class="anc-screen anc-seat-line"${me ? ' data-anc-me="line" role="button" tabindex="0" title="Click to type a line"' : ''}>${dotName(line || ' ', LINE_COLS, '', lit || (me && live) ? 'green' : 'red')}</span>
+  </div>`;
+}
+
+/** Gives the HTML of the ADC-40. Why: render() draws it from the last reply. */
+function chatHtml(): string {
+  const c = anc.a.chat, on = anc.online;
+  const idle = on ? '' : ' ir-idle';
+  const live = on && c.enable && !c.error && !c.refused;
+  const meLit = live && c.lines.some((l) => l.seat === 0 && Date.now() / 1000 - l.at < LIT_S);
+  const seatTitle = (s: ChatSeat, i: number) => !s.group ? `Seat ${i + 2}: empty, click to pick a talker`
+    : `${s.shown || s.src_name || s.group} (${s.group}:${s.port}), ${s.lines} lines${s.error ? `, ${s.error}` : ''}: click to pick another talker`;
+  const rows = [
+    seatRow(0, on ? c.name : 'NO TAP', c.line, meLit, live, `Me, ${c.name}: sending to ${c.dest || 'the room'}`),
+    ...c.seats.map((s, i) => seatRow(i + 1, s.group ? s.shown || 'TALKER' : '', s.last_line, c.enable && s.line_age_s >= 0 && s.line_age_s < LIT_S, live, seatTitle(s, i))),
+  ].join('');
+  const log = c.lines.slice(-LOG_ROWS).map((l) => {
+    const who = (l.name || '?').slice(0, NAME_COLS);
+    return `<div class="anc-log-row" title="${esc(`${l.tc} ${l.name}: ${l.text}`)}">${dotName(`${who}:${l.text}`, NAME_COLS + LINE_COLS, '', l.seat === 0 ? 'green' : 'red')}</div>`;
+  }).join('');
+  const why = c.refused ? c.refused : c.error;
+  return `<section class="wbs-mod ir-mod anc-mod anc-chat" data-rack-units="3" style="--rack-units:3" aria-label="ADC-40 ANC chat room">
+    <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span>ADC-40</span></div>
+    <div class="wbs-mod-does">ANC CHAT</div>
+    <div class="wbs-mod-grp${idle}">
+      <div class="anc-row"><i class="anc-lamp${live ? ' lit' : why ? ' bad' : ''}" title="${esc(why || (live ? `in the room: ${c.sent} packets sent to ${c.dest}` : 'out of the room'))}"></i>
+        ${key(c.enable, 'data-anc-chat="enable"', 'CHAT', c.enable ? 'In the room: press to leave' : 'Join the room: send my presence and listen to the five seats')}</div>
+    </div>
+    <div class="wbs-mod-grp anc-seats${idle}" data-title="ROOM">${rows}</div>
+    <div class="wbs-mod-grp anc-log${idle}" data-title="TRANSCRIPT">${log || dotName('NO LINES', NAME_COLS + LINE_COLS, '', 'red')}</div>
+  </section>`;
+}
+
 /** Tells if the receiver takes this Tap's own generator. Why: SOURCE then shows ADG-40, not a group. */
 function isOwn(): boolean {
   const { gen, rx } = anc.a;
@@ -143,7 +201,9 @@ export class AncView {
   /** Draws the rack. It waits while a menu, a keyboard or a typed box is open. Why: a redraw must not close them. */
   private render(): void {
     if (document.querySelector('.dm-menu, .dm-kbd') || this.el.querySelector('.anc-type')) return;
-    this.el.innerHTML = `<div class="wbs-bay ir-bay anc-bay">${genHtml()}${rxHtml()}</div>`;
+    this.el.innerHTML = `<div class="wbs-bay ir-bay anc-bay">${genHtml()}${rxHtml()}${chatHtml()}</div>`;
+    const log = this.el.querySelector('.anc-log');
+    if (log) log.scrollTop = log.scrollHeight;
   }
 
   /** Handles a click or a key on a key, a screen or SOURCE. Why: each control of the face acts through it. */
@@ -156,6 +216,30 @@ export class AncView {
     if (gk) { anc.set({ gen: { [gk]: !g[gk] } }); return; }
     if (t.closest('[data-anc-rx="enable"]')) { anc.set({ rx: { enable: !anc.a.rx.enable } }); return; }
     if (t.closest('[data-anc-clear]')) { anc.set({ rx: { clear: true } }); return; }
+    if (t.closest('[data-anc-chat="enable"]')) { anc.set({ chat: { enable: !anc.a.chat.enable } }); return; }
+    const me = t.closest<HTMLElement>('[data-anc-me]')?.dataset.ancMe;
+    if (me === 'line') {
+      openDotKeyboard({ title: 'SAY', value: '', max: LINE_MAX, done: (line) => say(line) });
+      return;
+    }
+    if (me === 'name') {
+      openDotKeyboard({ title: 'MY NAME', value: anc.a.chat.name, max: NAME_COLS * 2, done: (name) => { if (name) anc.set({ chat: { name } }); else this.render(); } });
+      return;
+    }
+    const seat = t.closest<HTMLElement>('[data-anc-seat]');
+    if (seat) {
+      e.preventDefault();
+      if (dotMenuOpenFrom(seat)) { closeDotMenu(); return; }
+      const i = +seat.dataset.ancSeat!;
+      const s = anc.a.chat.seats[i];
+      const choices: DotChoice[] = [
+        { value: '', label: 'NONE', title: 'An empty seat' },
+        { value: OWN, label: 'THIS TAP', title: 'This Tap\'s own room: a test on one box' },
+        ...anc.a.sources.map((x) => ({ value: x.key, label: x.name, title: `${x.protocol} · ${x.key}` })),
+      ];
+      openDotMenu(seat, choices, s?.src ?? '', (v) => setSeat(i, { src: v }), undefined, `ADC-40 seat ${i + 2}`);
+      return;
+    }
     const edit = t.closest<HTMLElement>('[data-anc-edit]');
     if (edit) { this.type(edit, edit.dataset.ancEdit as Typed); return; }
     const src = t.closest<HTMLElement>('[data-anc-src]');
@@ -218,6 +302,17 @@ export class AncView {
     const gen = 'ADG-40 ANC generator', rxm = 'ADR-40 ANC receiver';
     const gdoes = 'SMPTE ST 2110-40 ancillary data out: TC100 UTC timecode (the TCG\'s), CEA-608 captions, metadata (typed, else the song), moving ASCII art';
     const rdoes = 'SMPTE ST 2110-40 ancillary data in: what each DID / SDID carries, and its errors';
+    const c = anc.a.chat;
+    const cm = 'ADC-40 ANC chat room', cdoes = 'Me and five talkers: each line an ST 2110-40 ANC packet (DID 50 / SDID 02), every line logged';
+    if (h.dataset?.ancChat === 'enable') return { module: cm, does: cdoes, control: 'CHAT', value: String(c.enable), range: 'true | false', method: 'POST', path: '/api/anc', body: { chat: { enable: !c.enable } }, read: '/api/anc → .chat.enable' };
+    if (h.dataset?.ancMe === 'line') return { module: cm, does: cdoes, control: 'SAY', value: c.line, range: 'UTF-8, up to 255 bytes with my name', method: 'POST', path: '/api/anc', body: { chat: { line: '<text>' } }, read: '/api/anc → .chat.lines' };
+    if (h.dataset?.ancMe === 'name') return { module: cm, does: cdoes, control: 'MY NAME', value: c.name, range: 'up to 32 bytes', method: 'POST', path: '/api/anc', body: { chat: { name: c.name } }, read: '/api/anc → .chat.name' };
+    if (h.dataset?.ancSeat !== undefined) {
+      const i = +h.dataset.ancSeat;
+      const seats: unknown[] = Array.from({ length: 5 }, () => null);
+      seats[i] = { src: c.seats[i]?.src || '<key>' };
+      return { module: cm, does: cdoes, control: `SEAT ${i + 2}`, value: c.seats[i]?.src || c.seats[i]?.group || '', range: "a Discovery key (.sources), '@own', '' (empty), or group + port", method: 'POST', path: '/api/anc', body: { chat: { seats } }, read: `/api/anc → .chat.seats[${i}]` };
+    }
     const gk = h.dataset?.ancGen;
     if (gk) return { module: gen, does: gdoes, control: gk.toUpperCase(), value: String(g[gk as 'enable']), range: 'true | false', method: 'POST', path: '/api/anc', body: { gen: { [gk]: !g[gk as 'enable'] } }, read: `/api/anc → .gen.${gk}` };
     if (h.dataset?.ancEdit === 'caption') return { module: gen, does: gdoes, control: 'CAPTION', value: g.caption, range: 'up to 32 characters', method: 'POST', path: '/api/anc', body: { gen: { caption: g.caption } }, read: '/api/anc → .gen.caption' };

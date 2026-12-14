@@ -22,3 +22,15 @@
   font: 700 0.95rem ui-monospace, 'DejaVu Sans Mono', Menlo, monospace; letter-spacing: 0.06em;
 }
 .anc-type::placeholder { color: rgba(255, 216, 74, 0.35); }
+/* ADC-40 ANC chat room: six rows (me, then five talkers): a lamp, the yellow name, the last line. SCALE RULE: the rows
+   fill the module's width, the lamps are rack size. */
+.anc-seats { display: flex; flex-direction: column; gap: 5px; }
+.anc-seat { display: grid; grid-template-columns: 16px minmax(0, 2fr) minmax(0, 5fr); gap: 6px; align-items: center; cursor: pointer; }
+.anc-seat:is(:hover, :focus-visible) { outline: 1px solid color-mix(in srgb, var(--wbs-ink, #e6eaee) 35%, transparent); outline-offset: 1px; }
+.anc-me { cursor: default; }
+.anc-me:hover { outline: none; }
+.anc-seat .anc-lamp { width: 16px; height: 16px; }
+.ir-idle .anc-seat { cursor: default; outline: none; }
+/* The transcript: the last lines, the newest at the bottom; scrolls when it is longer than the module. */
+.anc-log { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.anc-log-row { flex: none; }
