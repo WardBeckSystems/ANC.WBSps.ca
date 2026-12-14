@@ -12,9 +12,9 @@ The command uses [test/module-test.json](test/module-test.json). It checks these
 
 | Check | What it checks |
 |---|---|
-| `cargo test -p wbs-anc` | The RFC 8331 round trip. A flipped bit is found. The RTP header round trip. Drop-frame timecode. The CDP round trip and a caption row. The TC100 LTC word as ATC. The SDP rate and group. A generator frame that the receiver reads back. Each ART frame is two rows of 608-safe characters. Only a sender on (`gen.enable`, `chat.enable`, a chat line) is a start. The devices list (ADG-40, ADR-40, ADC-40). The chat line round trip with UTF-8, and the 255-byte cap on a character. Repeats and presence packets are not new lines. A line repeats ten times, then presence. A seat survives the save and the load. The log line and the transcript file. A line sent on loopback is heard once on a seat. An MXL grain is the RFC 8331 payload from its Length field (a 4096-byte grain reads the same, and a 50 / 01 packet in it is no chat line). Through an in-memory MXL SDK: my line goes to my flow with its label, a seat on that flow starts at the head, hears a line once (not its repeat), a network seat's frames go to its own flow, an MXL seat is not written again, and MXL off writes nothing. Without libmxl nothing is written and `mxl_on` is false. An MXL seat and the MXL setting survive the save and the load, and an old anc.json turns MXL on. |
+| `cargo test -p wbs-anc` | The RFC 8331 round trip. A flipped bit is found. The RTP header round trip. Drop-frame timecode. The CDP round trip and a caption row. The TC100 LTC word as ATC. The SDP rate and group. A generator frame that the receiver reads back. Each ART frame is two rows of 608-safe characters. Only a sender on (`gen.enable`, `chat.enable`, a chat line) is a start. The devices list (ADG-40, ADR-40, ADC-40). A chat line is a record of metadata fields (format byte, SENDER, SEQ, TIME, NAME, TEXT, byte for byte) and round-trips with UTF-8. A record built by hand with fields in another order and an unknown tag decodes; another format, a missing SENDER or SEQ, a number field of the wrong length, a field past the end and slice 1's plain UDW do not. The 255-byte cap on a character. Repeats (by sender and sequence) and presence packets are not new lines, and a line is stamped with the sender's TIME. A seat that keeps one sender shows only that person's lines. A seat is set by an ANC address (`group[:port]`, `/<sender>`) or a flow pointer (`mxl:<flow id>`), in either case, and gives the same address back; NONE empties it; a bad port, an empty flow id, a bad sender and an unheard key are refused. A line repeats ten times, then presence. A seat survives the save and the load. The log line and the transcript file (with the sender, the time and when it was heard). A line sent on loopback is heard once on a seat, with its sender, sequence and time. An MXL grain is the RFC 8331 payload from its Length field (a 4096-byte grain reads the same, and a 50 / 01 packet in it is no chat line). Through an in-memory MXL SDK: my line goes to my flow with its label, a seat on that flow starts at the head, hears a line once (not its repeat), a network seat's frames go to its own flow, an MXL seat is not written again, and MXL off writes nothing. Without libmxl nothing is written and `mxl_on` is false. An MXL seat and the MXL setting survive the save and the load, and an old anc.json turns MXL on. |
 | `WBS_MXL_SO=$PWD/MXL-SDK/build/Linux-Clang-Release/lib/libmxl.so cargo test -p wbs-mxl-sdk` (in the Tap) | Through libmxl itself: an ANC grain written into a `video/smpte291` data flow (its flow_def, its fixed id, the flow listed) is read back, cut to its Length, after the head only. It skips when libmxl does not load. |
-| The XTM, headless, on MOIP → ANC | 3 modules (ADG-40, ADR-40, ADC-40): one `.anc-gen`, one `.anc-rx`, one `.anc-chat` with six `.anc-seat` rows |
+| The XTM, headless, on MOIP → ANC | 3 modules (ADG-40, ADR-40, ADC-40): one `.anc-gen`, one `.anc-rx`, one `.anc-chat` with six `.anc-seat` rows, the MXL key, the SEAT ring and one picked row |
 | `GET /api/anc` (only when the Tap answers) | The keys `gen`, `rx`, `chat`, `sources` |
 
 ## Test by hand
@@ -29,14 +29,20 @@ The command uses [test/module-test.json](test/module-test.json). It checks these
 6. In Wireshark with the NEO dissector (payload type 100), make sure that the packets decode as ST 2110-40 with
    valid checksums.
 7. On the ADC-40, click row 2 and pick THIS TAP. Click row 1's line, type a line and press ENTER. Make sure that
-   CHAT comes on, row 1 shows the line, row 2 shows it with its lamp lit, and the transcript shows it once.
+   CHAT comes on, row 1 shows the line at once, row 2 shows it with its lamp lit, and the transcript shows it once,
+   with its time.
 8. Make sure that the Tap's log has one `anc-chat` line for each line said and heard, and that `anc-chat.jsonl` beside
    the log has the same lines.
-9. On a second Tap, pick the first Tap's room (its SAP name ends in CHAT) on a seat. Say a line on each Tap. Make sure
-   that each hears the other's line once.
+9. On the first Tap, step SEAT to ME and read its address off ADDRESS. On a second Tap, step SEAT to SEAT 3, click
+   ADDRESS and type that address (or pick the first Tap's room, its SAP name ends in CHAT, from row 3's list). Say a
+   line on each Tap. Make sure that each hears the other's line once, under the other person's name and time.
 10. With libmxl loaded, make sure that MXL is lit on the ADC-40. Click row 3 and pick `MXL ADC-40 <my name>`. Say a
     line. Make sure that row 3 shows it once, and that the MXL Explorer (or the SDK's `mxl-data-probe`) lists the flow
     in `domain-wbs-anc` as `video/smpte291` with a 50 / 02 ANC element.
 11. Push MXL off. Say a line. Make sure that row 3 stays quiet and the network seats still hear it.
+12. On a seat, type an address with another person's sender (`/<8 hex digits>` that is not the talker's). Make sure
+    that the seat stays quiet while that talker speaks; type it again without the `/…` and make sure the lines come.
+13. In Wireshark (payload type 100), make sure that a chat packet's UDW starts with `01 01 04` (the format, then
+    SENDER) and carries the SEQ, TIME, NAME and TEXT fields.
 
 Last test by hand: not recorded.

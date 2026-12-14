@@ -23,23 +23,33 @@
  * - DID SDID: each DID / SDID that came, with its count. Its lamp is lit while it comes.
  * - SEQ, PAR, SUM: sequence gaps, parity errors and checksum errors.
  *
- * ADC-40, the ANC chat room (ANC.WBSps.ca#1): me and five talkers.
+ * ADC-40, the ANC chat room (ANC.WBSps.ca#1): me and five talkers, other people (owner, 2026-12-14: "each seat is set
+ * by an ANC address, or by a pointer to a flow to read, and shows that person's lines"; "every line is typed"; a line
+ * goes on the wire as ANC metadata, its SENDER, SEQ, TIME, NAME and TEXT fields).
  * - CHAT: the room on (lit: it sends my presence and listens on the seats). Saying a line turns it on.
  * - MXL: each talker's lines also written as an MXL data flow (video/smpte291): mine and each network seat's. Its
  *   lamp is green while it writes, and dark when libmxl is not loaded (the room then works over the network alone).
+ * - SEAT: a setting ring (BACK / NEXT, a click on its screen gives the list): ME, then SEAT 2 … 6. It picks the row
+ *   that ADDRESS shows. A click on a row picks it too; the picked row glows.
+ * - ADDRESS: the picked seat's address on a red screen: '<group>:<port>' (an ANC address) or 'MXL:<flow id>' (a
+ *   pointer to a flow), and on the second row the person it keeps ('/<sender>', else ANY TALKER). A click opens the
+ *   dot keyboard to type it; ENTER sets the seat, an empty address or NONE empties it. On ME it shows my own address
+ *   in green, the one to give the other people.
  * - Row 1 (me): my name on yellow, my last line. A click on the line opens the dot keyboard to type a line; ENTER
- *   says it. A click on the name opens the keyboard to rename me.
+ *   says it at once. A click on the name opens the keyboard to rename me.
  * - Rows 2-6 (the talkers): each talker's name on yellow, a lamp (lit when a line came in the last few seconds) and
- *   the last line. A click picks the seat's source: an ST 2110-40 stream that Discovery heard, this Tap, an MXL
- *   data flow on this machine, or none.
- * - Under the rows: the transcript, the last lines with their TC100 timecode. The Tap logs every line.
+ *   the last line. A click on the name types the seat's label. A click on the row gives the list: NONE, TYPE AN
+ *   ADDRESS, THIS TAP, an ST 2110-40 stream that Discovery heard, an MXL data flow on this machine.
+ * - Under the rows: the transcript, oldest first: each line's time (the sender's TIME, as TC100 UTC), who and what.
+ *   The Tap logs every line.
  */
 
 import { registerApiHover, type ApiTarget } from '../../src/app/api-hover';
 import { dotName, dotRow, twoLines } from '../../src/views/xtm/lib/dot-name';
 import { openDotMenu, dotMenuOpenFrom, closeDotMenu, type DotChoice } from '../../src/views/xtm/lib/dot-select';
 import { openDotKeyboard } from '../../src/views/xtm/lib/dot-keyboard';
-import { anc, say, setSeat, type ChatSeat } from './anc';
+import { stepHtml, paintStep, stepScreenClick, type StepOpt } from '../../src/views/xtm/lib/dot-step';
+import { anc, say, setSeat, SEATS, type ChatSeat } from './anc';
 
 /** Escapes text for HTML. Why: names and captions come from the network. */
 const esc = (v: unknown): string =>
@@ -58,6 +68,8 @@ const TYPED = { caption: { max: 32, empty: 'NONE' }, text: { max: 255, empty: 'T
 type Typed = keyof typeof TYPED;
 /** The value of this Tap's own generator in the SOURCE list. Why: it has no Discovery key. */
 const OWN = '@own';
+/** The value of TYPE AN ADDRESS in a seat's list. Why: it opens the keyboard instead of setting a source. */
+const TYPE = '#type';
 /** The characters of a name on the room's yellow labels. Why: a user label is 8 characters (yellow-user-labels). */
 const NAME_COLS = 8;
 /** The characters of a line on a room row. */
@@ -68,6 +80,12 @@ const LINE_MAX = 40;
 const LIT_S = 5;
 /** The transcript lines that the face shows. */
 const LOG_ROWS = 12;
+/** The characters of an address on the keyboard: an MXL flow id (36) with 'MXL:' and '/<sender>'. */
+const ADDR_MAX = 52;
+/** The characters of a row of the ADDRESS screen: an ANC address with its port, or most of an MXL flow id. */
+const ADDR_COLS = 24;
+/** The row of the room that SEAT and ADDRESS show: 0 = me, 1-5 = the talkers' seats. Why: the face's own choice, not the Tap's. */
+let picked = 0;
 
 /** Gives the HTML of a latching key. Why: each key of both modules has the same markup. */
 function key(on: boolean, data: string, label: string, title: string, disabled = false): string {
@@ -137,14 +155,33 @@ function rxHtml(): string {
   </section>`;
 }
 
-/** Gives one row of the room: the lamp, the yellow name and the last line. Why: chatHtml() draws six of them. */
+/** Gives one row of the room: the lamp, the yellow name and the last line. The picked row glows. Why: chatHtml() draws six of them. */
 function seatRow(i: number, name: string, line: string, lit: boolean, live: boolean, title: string): string {
   const me = i === 0;
-  return `<div class="anc-seat${me ? ' anc-me' : ''}" ${me ? '' : `data-anc-seat="${i - 1}" role="button" tabindex="0"`} title="${esc(title)}">
+  const nameAttrs = me ? ' data-anc-me="name" role="button" tabindex="0" title="My name: click to rename"' : ` data-anc-seat-name="${i - 1}" role="button" tabindex="0" title="Seat ${i + 1}'s label: click to type it"`;
+  return `<div class="anc-seat${me ? ' anc-me' : ''}${i === picked ? ' anc-picked' : ''}" ${me ? 'data-anc-pick="0"' : `data-anc-seat="${i - 1}" role="button" tabindex="0"`} title="${esc(title)}">
     <i class="anc-lamp anc-seat-lamp${lit ? ' lit' : ''}"></i>
-    <span class="anc-screen anc-seat-name"${me ? ' data-anc-me="name" role="button" tabindex="0" title="My name: click to rename"' : ''}>${dotName(name || (me ? 'ME' : '—'), NAME_COLS, '', 'yellow')}</span>
+    <span class="anc-screen anc-seat-name"${nameAttrs}>${dotName(name || (me ? 'ME' : '—'), NAME_COLS, '', 'yellow')}</span>
     <span class="anc-screen anc-seat-line"${me ? ' data-anc-me="line" role="button" tabindex="0" title="Click to type a line"' : ''}>${dotName(line || ' ', LINE_COLS, '', lit || (me && live) ? 'green' : 'red')}</span>
   </div>`;
+}
+
+/** Gives the two rows of an address: the place (group:port, MXL:<flow id>, THIS TAP) and the person ('/<sender>' → ANY TALKER when none). */
+function addrRows(addr: string): [string, string] {
+  if (!addr) return ['NONE', ''];
+  const m = /^(.*)\/([0-9A-Fa-f]{1,8})$/.exec(addr);
+  const [base, who] = m ? [m[1]!, m[2]!.toUpperCase().padStart(8, '0')] : [addr, ''];
+  const place = base === OWN ? 'THIS TAP' : base.replace(/^mxl:/i, 'MXL:').toUpperCase();
+  return [place, who ? `/${who}` : 'ANY TALKER'];
+}
+
+/** The SEAT ring's states: ME, then SEAT 2 … 6 with each seat's name on the second row. Why: paintStep and the list read it. */
+function seatOpts(): StepOpt[] {
+  const c = anc.a.chat;
+  return [
+    ['0', 'ME', `Me, ${c.name}: my address ${c.addr}`, ['ME', c.name.slice(0, 8)]],
+    ...c.seats.map((s, i): StepOpt => [String(i + 1), `SEAT ${i + 2}`, s.addr ? `${s.shown || 'TALKER'} · ${s.addr}` : 'empty', [`SEAT ${i + 2}`, (s.kind ? s.shown || 'TALKER' : 'EMPTY').slice(0, 8)]]),
+  ];
 }
 
 /** Gives the HTML of the ADC-40. Why: render() draws it from the last reply. */
@@ -154,16 +191,24 @@ function chatHtml(): string {
   const live = on && c.enable && !c.error && !c.refused;
   const meLit = live && c.lines.some((l) => l.seat === 0 && Date.now() / 1000 - l.at < LIT_S);
   const where = (s: ChatSeat) => s.kind === 'mxl' ? `MXL ${s.mxl_flow || s.src.slice(4)}` : `${s.group}:${s.port}${s.mxl_flow ? `, written to MXL ${s.mxl_flow}` : ''}`;
-  const seatTitle = (s: ChatSeat, i: number) => !s.kind ? `Seat ${i + 2}: empty, click to pick a talker`
-    : `${s.shown || s.src_name || s.group} (${where(s)}), ${s.lines} lines${s.error ? `, ${s.error}` : ''}: click to pick another talker`;
+  const seatTitle = (s: ChatSeat, i: number) => !s.kind ? `Seat ${i + 2}: empty, click to set it by an address or a pick`
+    : `${s.shown || s.src_name || s.group} (${s.addr}; ${where(s)}), ${s.lines} lines${s.error ? `, ${s.error}` : ''}: click to set another talker`;
   const rows = [
-    seatRow(0, on ? c.name : 'NO TAP', c.line, meLit, live, `Me, ${c.name}: sending to ${c.dest || 'the room'}`),
+    seatRow(0, on ? c.name : 'NO TAP', c.line, meLit, live, `Me, ${c.name}: my address ${c.addr || '-'}, sending to ${c.dest || 'the room'}`),
     ...c.seats.map((s, i) => seatRow(i + 1, s.kind ? s.shown || 'TALKER' : '', s.last_line, c.enable && s.line_age_s >= 0 && s.line_age_s < LIT_S, live, seatTitle(s, i))),
   ].join('');
+  // Oldest first, each line with its time (the sender's TIME as TC100 UTC, to the second) and its sender.
   const log = c.lines.slice(-LOG_ROWS).map((l) => {
     const who = (l.name || '?').slice(0, NAME_COLS);
-    return `<div class="anc-log-row" title="${esc(`${l.tc} ${l.name}: ${l.text}`)}">${dotName(`${who}:${l.text}`, NAME_COLS + LINE_COLS, '', l.seat === 0 ? 'green' : 'red')}</div>`;
+    const ink = l.seat === 0 ? 'green' : 'red';
+    return `<div class="anc-log-row" title="${esc(`${l.tc} UTC, ${l.name} (sender ${l.sender}, line ${l.seq}): ${l.text}`)}">${dotName(l.tc.slice(0, 8), 8, '', ink)}${dotName(`${who}:${l.text}`, NAME_COLS + LINE_COLS, '', ink)}</div>`;
   }).join('');
+  // ADDRESS: the picked seat's address, or mine (green) on ME.
+  const ps = picked > 0 ? c.seats[picked - 1] : undefined;
+  const [a1, a2] = picked === 0 ? addrRows(on ? c.addr : '') : addrRows(ps?.addr ?? '');
+  const addrInk = picked === 0 ? (live ? 'green' : 'red') : ps?.kind && ps.line_age_s >= 0 && ps.line_age_s < LIT_S ? 'green' : 'red';
+  const addrTitle = picked === 0 ? `My ANC address, ${c.addr}: give it to the other people, to type into one of their seats`
+    : `Seat ${picked + 1}'s address${ps?.addr ? `, ${ps.addr}` : ': none'}: click to type an ANC address (group:port) or a flow (MXL:<flow id>), then /<sender> to keep one person`;
   const why = c.refused ? c.refused : c.error;
   const mxlTitle = !c.mxl_loaded ? `MXL: no libmxl in this Tap${c.mxl_error ? ` (${c.mxl_error})` : ''}, the room works over the network alone`
     : c.mxl_error ? `MXL: ${c.mxl_error}` : c.mxl_on ? `Writing each talker's lines as MXL data flows${c.mxl_flow ? `, mine ${c.mxl_flow}` : ''}, ${c.mxl_grains} grains: press to stop` : 'Write each talker\'s lines as MXL data flows (video/smpte291)';
@@ -175,6 +220,11 @@ function chatHtml(): string {
         ${key(c.enable, 'data-anc-chat="enable"', 'CHAT', c.enable ? 'In the room: press to leave' : 'Join the room: send my presence and listen to the five seats')}</div>
       <div class="anc-row"><i class="anc-lamp${c.mxl_on && c.enable && !c.mxl_error ? ' lit' : c.mxl && c.mxl_error ? ' bad' : ''}" title="${esc(mxlTitle)}"></i>
         ${key(c.mxl_on, 'data-anc-chat="mxl"', 'MXL', mxlTitle, on && !c.mxl_loaded)}</div>
+    </div>
+    <div class="anc-seat-set${idle}">${stepHtml('SEAT', 'anc-seat', 'ADC-40 seat')}
+      <div class="wbs-mod-grp" data-title="ADDRESS">
+        <span class="anc-screen anc-two" ${picked === 0 ? '' : 'data-anc-addr role="button" tabindex="0" '}title="${esc(addrTitle)}">${dotName(a1, ADDR_COLS, '', addrInk)}${dotName(a2 || ' ', ADDR_COLS, '', addrInk)}</span>
+      </div>
     </div>
     <div class="wbs-mod-grp anc-seats${idle}" data-title="ROOM">${rows}</div>
     <div class="wbs-mod-grp anc-log${idle}" data-title="TRANSCRIPT">${log || dotName('NO LINES', NAME_COLS + LINE_COLS, '', 'red')}</div>
@@ -210,6 +260,8 @@ export class AncView {
   private render(): void {
     if (document.querySelector('.dm-menu, .dm-kbd') || this.el.querySelector('.anc-type')) return;
     this.el.innerHTML = `<div class="wbs-bay ir-bay anc-bay">${genHtml()}${rxHtml()}${chatHtml()}</div>`;
+    const ring = this.el.querySelector('.anc-chat .dm-step');
+    if (ring) paintStep(ring, seatOpts(), String(picked), (v) => ({ 'anc-pick': v }), picked === 0 ? anc.online && anc.a.chat.enable : !!anc.a.chat.seats[picked - 1]?.kind);
     const log = this.el.querySelector('.anc-log');
     if (log) log.scrollTop = log.scrollHeight;
   }
@@ -220,6 +272,18 @@ export class AncView {
     const t = e.target as HTMLElement;
     const g = anc.a.gen;
     if (t.closest('.anc-type')) return;
+    // SEAT: the ring's screen gives the list; BACK, NEXT and a pick go through data-anc-pick.
+    if (stepScreenClick(e, () => seatOpts(), (_g, v) => ({ 'anc-pick': v }))) return;
+    const pick = t.closest<HTMLElement>('[data-anc-pick]');
+    if (pick && !t.closest('[data-anc-me]')) { picked = +pick.dataset.ancPick!; this.render(); return; }
+    if (t.closest('[data-anc-addr]') && picked > 0) { this.typeAddr(picked - 1); return; }
+    const label = t.closest<HTMLElement>('[data-anc-seat-name]');
+    if (label) {
+      const i = +label.dataset.ancSeatName!;
+      picked = i + 1;
+      openDotKeyboard({ title: `SEAT ${i + 2} NAME`, value: anc.a.chat.seats[i]?.name ?? '', max: NAME_COLS * 2, done: (name) => setSeat(i, { name }) });
+      return;
+    }
     const gk = t.closest<HTMLElement>('[data-anc-gen]')?.dataset.ancGen as 'enable' | 'tc' | 'cc' | 'meta' | 'meters' | 'art' | undefined;
     if (gk) { anc.set({ gen: { [gk]: !g[gk] } }); return; }
     if (t.closest('[data-anc-rx="enable"]')) { anc.set({ rx: { enable: !anc.a.rx.enable } }); return; }
@@ -241,13 +305,16 @@ export class AncView {
       if (dotMenuOpenFrom(seat)) { closeDotMenu(); return; }
       const i = +seat.dataset.ancSeat!;
       const s = anc.a.chat.seats[i];
+      if (picked !== i + 1) { picked = i + 1; this.render(); }
+      const row = this.el.querySelector<HTMLElement>(`[data-anc-seat="${i}"]`) ?? seat;
       const choices: DotChoice[] = [
         { value: '', label: 'NONE', title: 'An empty seat' },
+        { value: TYPE, label: 'TYPE AN ADDRESS', title: 'Type an ANC address (group:port) or a flow (MXL:<flow id>) on the dot keyboard, then /<sender> to keep one person' },
         { value: OWN, label: 'THIS TAP', title: 'This Tap\'s own room: a test on one box' },
         ...anc.a.sources.map((x) => ({ value: x.key, label: x.name, title: `${x.protocol} · ${x.key}` })),
         ...(anc.a.chat.mxl_sources ?? []).map((x) => ({ value: x.key, label: `MXL ${x.name}`, title: `An MXL data flow on this machine · ${x.key.slice(4)}` })),
       ];
-      openDotMenu(seat, choices, s?.src ?? '', (v) => setSeat(i, { src: v }), undefined, `ADC-40 seat ${i + 2}`);
+      openDotMenu(row, choices, s?.src ?? '', (v) => { if (v === TYPE) this.typeAddr(i); else setSeat(i, { src: v }); }, undefined, `ADC-40 seat ${i + 2}`);
       return;
     }
     const edit = t.closest<HTMLElement>('[data-anc-edit]');
@@ -266,6 +333,17 @@ export class AncView {
         else anc.set({ rx: { src: v, enable: true } });
       }, undefined, 'ADR-40 source');
     }
+  }
+
+  /**
+   * Opens the dot keyboard on seat `i`'s address; ENTER sets the seat by it (empty or NONE: an empty seat).
+   *
+   * Why: the owner (2026-12-14): each seat is set by an ANC address or a pointer to a flow to read.
+   */
+  private typeAddr(i: number): void {
+    const s = anc.a.chat.seats[i];
+    const others = anc.a.chat.seats.map((x) => x.addr.toUpperCase()).filter(Boolean);
+    openDotKeyboard({ title: `SEAT ${i + 2} ADDRESS`, value: s?.addr ?? '', max: ADDR_MAX, words: others, done: (addr) => setSeat(i, { addr: addr || 'NONE' }) });
   }
 
   /**
@@ -313,14 +391,26 @@ export class AncView {
     const gdoes = 'SMPTE ST 2110-40 ancillary data out: TC100 UTC timecode (the TCG\'s), CEA-608 captions, metadata (typed, else the song), moving ASCII art';
     const rdoes = 'SMPTE ST 2110-40 ancillary data in: what each DID / SDID carries, and its errors';
     const c = anc.a.chat;
-    const cm = 'ADC-40 ANC chat room', cdoes = 'Me and five talkers: each line an ST 2110-40 ANC packet (DID 50 / SDID 02), and an MXL data flow grain (video/smpte291), every line logged';
+    const cm = 'ADC-40 ANC chat room', cdoes = 'Me and five talkers: each typed line an ST 2110-40 ANC packet (DID 50 / SDID 02) of metadata fields (SENDER, SEQ, TIME, NAME, TEXT), and an MXL data flow grain (video/smpte291), every line logged';
     if (h.dataset?.ancChat === 'enable') return { module: cm, does: cdoes, control: 'CHAT', value: String(c.enable), range: 'true | false', method: 'POST', path: '/api/anc', body: { chat: { enable: !c.enable } }, read: '/api/anc → .chat.enable' };
     if (h.dataset?.ancChat === 'mxl') return { module: cm, does: cdoes, control: 'MXL', value: String(c.mxl), range: 'true | false', method: 'POST', path: '/api/anc', body: { chat: { mxl: !c.mxl } }, read: '/api/anc → .chat.mxl_on' };
     if (h.dataset?.ancMe === 'line') return { module: cm, does: cdoes, control: 'SAY', value: c.line, range: 'UTF-8, up to 255 bytes with my name', method: 'POST', path: '/api/anc', body: { chat: { line: '<text>' } }, read: '/api/anc → .chat.lines' };
     if (h.dataset?.ancMe === 'name') return { module: cm, does: cdoes, control: 'MY NAME', value: c.name, range: 'up to 32 bytes', method: 'POST', path: '/api/anc', body: { chat: { name: c.name } }, read: '/api/anc → .chat.name' };
+    if (h.dataset?.ancAddr !== undefined && picked > 0) {
+      const i = picked - 1;
+      const seats: unknown[] = Array.from({ length: SEATS }, () => null);
+      seats[i] = { addr: c.seats[i]?.addr || '239.40.7.2:5040/<sender>' };
+      return { module: cm, does: cdoes, control: `SEAT ${i + 2} ADDRESS`, value: c.seats[i]?.addr ?? '', range: "'<group>[:<port>]' or 'mxl:<flow id>' or '@own' or 'NONE', then '/<sender>' (8 hex digits) to keep one person", method: 'POST', path: '/api/anc', body: { chat: { seats } }, read: `/api/anc → .chat.seats[${i}].addr` };
+    }
+    if (h.dataset?.ancSeatName !== undefined) {
+      const i = +h.dataset.ancSeatName;
+      const seats: unknown[] = Array.from({ length: SEATS }, () => null);
+      seats[i] = { name: c.seats[i]?.name || '<label>' };
+      return { module: cm, does: cdoes, control: `SEAT ${i + 2} NAME`, value: c.seats[i]?.name ?? '', range: 'up to 32 bytes; empty = the name the talker sends', method: 'POST', path: '/api/anc', body: { chat: { seats } }, read: `/api/anc → .chat.seats[${i}].name` };
+    }
     if (h.dataset?.ancSeat !== undefined) {
       const i = +h.dataset.ancSeat;
-      const seats: unknown[] = Array.from({ length: 5 }, () => null);
+      const seats: unknown[] = Array.from({ length: SEATS }, () => null);
       seats[i] = { src: c.seats[i]?.src || '<key>' };
       return { module: cm, does: cdoes, control: `SEAT ${i + 2}`, value: c.seats[i]?.src || c.seats[i]?.group || '', range: "a Discovery key (.sources), '@own', 'mxl:<flow id>' (.chat.mxl_sources), '' (empty), or group + port", method: 'POST', path: '/api/anc', body: { chat: { seats } }, read: `/api/anc → .chat.seats[${i}]` };
     }

@@ -38,20 +38,34 @@ export interface ChatSeat {
   kind: '' | 'net' | 'mxl';
   /** The MXL flow that the seat's lines are written to (net), or that it reads (mxl). */
   mxl_flow: string;
+  /** The seat's address: '<group>:<port>', 'mxl:<flow id>' or '@own', then '/<sender>' when it keeps one person ('' = empty). */
+  addr: string;
+  /** The person that the seat keeps (8 hex digits, '' = anyone), and the sender last heard. */
+  sender: string; heard_sender: string;
 }
-/** One line of the chat transcript (seat 0 = me). Why: the face's transcript lists them. */
-export interface ChatLine { at: number; tc: string; seat: number; name: string; text: string; seq: number }
+/**
+ * One line of the chat transcript (seat 0 = me), from the line's metadata fields: when it was said (`at`, the sender's
+ * TIME, and its TC100 `tc`), when it was heard, the sender (8 hex digits), the name, the text and the sequence.
+ * Why: the face's transcript lists them, oldest first.
+ */
+export interface ChatLine { at: number; tc: string; heard: number; seat: number; sender: string; name: string; text: string; seq: number }
 /** The chat room's part of GET /api/anc. Why: the face draws the ADC-40 from it. */
 export interface AncChat {
   enable: boolean; name: string; line: string; group: string; port: number; dest: string; sent: number; error: string;
+  /** My ANC address ('<group>:5040/<sender>', what the other people type into a seat) and my sender id. */
+  addr: string; sender: string;
   rate: string; refused: string | null; transcript: string; seats: ChatSeat[]; lines: ChatLine[];
   /** MXL: the setting, it writes (the setting and libmxl loaded), libmxl loaded, my flow, grains written, the error. */
   mxl: boolean; mxl_on: boolean; mxl_loaded: boolean; mxl_flow: string; mxl_grains: number; mxl_error: string;
   /** The MXL data flows on this machine, for the seat menu (key "mxl:<flow id>"). */
   mxl_sources: AncSource[];
 }
-/** A change of one seat: a Discovery key, '@own' (this Tap), 'mxl:<flow id>' or '' (empty), a label, or a group and port. */
-export interface ChatSeatChange { src?: string; name?: string; group?: string; port?: number }
+/**
+ * A change of one seat: a typed address (`addr`: '<group>[:<port>]', 'mxl:<flow id>', '@own', 'NONE', then
+ * '/<sender>'), a pick (`src`: a Discovery key, '@own', 'mxl:<flow id>' or '' = empty), the person it keeps
+ * (`sender`, 8 hex digits, '' = anyone), a label, or a group and port.
+ */
+export interface ChatSeatChange { addr?: string; src?: string; sender?: string; name?: string; group?: string; port?: number }
 /** The `chat` object of POST /api/anc. Why: the face, a script and the tests send it. */
 export interface ChatChange { enable?: boolean; name?: string; mxl?: boolean; line?: string; clear?: boolean; seats?: (ChatSeatChange | null)[] }
 
@@ -63,13 +77,13 @@ export interface Anc { gen: AncGen; rx: AncRx; chat: AncChat; sources: AncSource
 /** The talkers' seats beside mine. Why: the room has me and five talkers. */
 export const SEATS = 5;
 /** Gives an empty seat. Why: fresh() and a seat that the Tap does not give. */
-const emptySeat = (): ChatSeat => ({ src: '', src_name: '', name: '', talker: '', shown: '', group: '', port: 5040, packets: 0, lines: 0, age_s: -1, line_age_s: -1, last_line: '', error: '', kind: '', mxl_flow: '' });
+const emptySeat = (): ChatSeat => ({ src: '', src_name: '', name: '', talker: '', shown: '', group: '', port: 5040, packets: 0, lines: 0, age_s: -1, line_age_s: -1, last_line: '', error: '', kind: '', mxl_flow: '', addr: '', sender: '', heard_sender: '' });
 
 /** Gives an empty reply (all off, no Tap). Why: the face draws this before the first poll and when the Tap is gone. */
 export const fresh = (): Anc => ({
   gen: { enable: false, name: '', caption: '', song: '', text: '', art: false, meters: false, art_names: '', cap_now: '', meta_now: '', rate: 'TC100 UTC', tc: true, cc: true, meta: true, group: '', port: 5040, frames: 0, timecode: '', error: '', dest: '' },
   rx: { enable: false, src: '', src_name: '', group: '', port: 5040, fps: 100, packets: 0, anc: 0, pps: 0, seq_gaps: 0, parity_errors: 0, checksum_errors: 0, truncated: 0, not_anc: 0, cdp_bad: 0, from: '', pt: 0, age_s: -1, timecode: '', caption: '', text: '', error: '', dids: [] },
-  chat: { enable: false, name: '', line: '', group: '', port: 5040, dest: '', sent: 0, error: '', rate: 'TC100 UTC', refused: null, mxl: true, mxl_on: false, mxl_loaded: false, mxl_flow: '', mxl_grains: 0, mxl_error: '', mxl_sources: [], transcript: '', seats: Array.from({ length: SEATS }, emptySeat), lines: [] },
+  chat: { enable: false, name: '', line: '', addr: '', sender: '', group: '', port: 5040, dest: '', sent: 0, error: '', rate: 'TC100 UTC', refused: null, mxl: true, mxl_on: false, mxl_loaded: false, mxl_flow: '', mxl_grains: 0, mxl_error: '', mxl_sources: [], transcript: '', seats: Array.from({ length: SEATS }, emptySeat), lines: [] },
   sources: [],
 });
 
@@ -140,7 +154,7 @@ class AncState {
 export const say = (line: string): void => { if (line.trim()) anc.set({ chat: { line } }); };
 
 /**
- * Sets one seat (0-4) and leaves the others: a Discovery key, '@own' (this Tap) or '' (empty).
+ * Sets one seat (0-4) and leaves the others: a typed address, a pick from the list, the person it keeps, or a label.
  *
  * Why: the seats array of the POST takes null for each seat that does not change.
  */

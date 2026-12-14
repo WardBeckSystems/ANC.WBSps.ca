@@ -29,8 +29,15 @@
 .anc-seat:is(:hover, :focus-visible) { outline: 1px solid color-mix(in srgb, var(--wbs-ink, #e6eaee) 35%, transparent); outline-offset: 1px; }
 .anc-me { cursor: default; }
 .anc-me:hover { outline: none; }
+/* The row that SEAT and ADDRESS show glows (if it glows it goes: the pick glows wherever it shows). */
+.anc-seat.anc-picked { outline: 1px solid rgba(57, 255, 110, 0.6); outline-offset: 1px; box-shadow: 0 0 6px rgba(57, 255, 110, 0.35); }
 .anc-seat .anc-lamp { width: 16px; height: 16px; }
 .ir-idle .anc-seat { cursor: default; outline: none; }
-/* The transcript: the last lines, the newest at the bottom; scrolls when it is longer than the module. */
+/* SEAT (the ring) beside ADDRESS (the picked seat's address): one row, so the room's rows keep their height. */
+.anc-seat-set { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.4fr); gap: 6px; align-items: start; }
+.anc-seat-set > .wbs-mod-grp { min-width: 0; }
+.anc-seat-set .dm-step-scr, .anc-seat-set .dm-step-keys { max-width: none; }
+/* The transcript: the last lines, oldest first, each with its time (TC100 UTC to the second); scrolls when it is longer
+   than the module. */
 .anc-log { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
-.anc-log-row { flex: none; }
+.anc-log-row { flex: none; display: grid; grid-template-columns: minmax(0, 8fr) minmax(0, 28fr); gap: 4px; align-items: center; }

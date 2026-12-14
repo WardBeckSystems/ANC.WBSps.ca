@@ -36,14 +36,16 @@
 //! comes: the packets each second, each DID / SDID with its count and line, the timecode, the captions and the
 //! metadata. It also counts the errors: RTP sequence gaps, parity and checksum errors, and truncated payloads.
 //!
-//! ADC-40, the chat room, is me and five talkers. Each line goes out as an ANC packet (DID 0x50 / SDID 0x02) to
-//! 239.40.<host octet 4>.2:5040, ten times in about 1 s. Each seat listens to one talker's stream and drops the
-//! repeats. Every line goes into the Tap's log and anc-chat.jsonl beside it (chat.rs).
+//! ADC-40, the chat room, is me and five talkers (other people). Each typed line goes out at once as an ANC packet
+//! (DID 0x50 / SDID 0x02) to 239.40.<host octet 4>.2:5040, ten times in about 1 s. Its UDW is a metadata record:
+//! SENDER, SEQ, TIME, NAME and TEXT fields (chat.rs encode / decode). Each seat is set by an ANC address or a pointer
+//! to an MXL flow, shows that person's lines and drops the repeats. Every line goes into the Tap's log and
+//! anc-chat.jsonl beside it (chat.rs).
 //!
 //! API:
 //! - GET  /api/anc: {gen: {…}, rx: {…}, chat: {…}, sources: [{key, name}]}
 //! - POST /api/anc: {gen: {enable, name, caption, text, art, meters, tc, cc, meta, group, port}} | {rx: {enable, src, group, port, clear}}
-//!   | {chat: {enable, name, line, clear, seats: [{src, name, group, port} | null, …]}}
+//!   | {chat: {enable, name, line, clear, mxl, seats: [{addr, src, sender, name, group, port} | null, …]}}
 
 pub mod art;
 mod chat;

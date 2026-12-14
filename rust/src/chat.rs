@@ -6,19 +6,36 @@
 //! logged, and the ANC written as MXL flows ("so in this case there would be ANC being written and created as MXL
 //! flows"). Slice 1 was the room over the network; slice 2 adds the MXL flows.
 //!
+//! Owner decisions (2026-12-14): the five talkers are other people; each seat is set by an ANC address or by a pointer
+//! to a flow to read, and shows that person's lines. Every line is typed. A line goes on the wire as ANC metadata
+//! (structured fields), not as plain text. A talker types a line and hits Enter, and it goes out over ANC at once;
+//! the receiver keeps a time-stamped history, every line with its time and sender, oldest first.
+//!
 //! A chat line is one ANC packet, DID 0x50 / SDID 0x02 (st2110_40::CHAT_SDID; the ADG-40's metadata is 50 / 01). Its
-//! UDW is the line's sequence (u16), the length of the talker's name (u8), the name, and the UTF-8 text: max. 255
-//! bytes, cut on a character. A packet with no text is a presence packet: it carries only the name, once a second,
-//! so that each seat shows who talks there before the first line.
+//! UDW is a metadata record (encode / decode): the format byte (1), then fields, each a tag (u8), a length (u8) and
+//! the value:
 //!
-//! The room sends to 239.40.<host octet 4>.2:5040 (127.0.0.1 in WBS_DRY_RUN), RTP payload type 100, one RTP packet
-//! each 100 ms while a line repeats. Each line goes 10 times (about 1 s), so that a lost packet does not lose the
-//! line. A receiver drops the repeats by the talker's seat and the sequence. Discovery announces the room over SAP
-//! (owner "anc-chat"). The send obeys the install profile (profile::refuse_transmit), as the ADG-40 does.
+//! | Tag | Field  | Value |
+//! |-----|--------|-------|
+//! | 1   | SENDER | u32, big-endian: the talker's id, fixed for each Tap (from its address); shown as 8 hex digits |
+//! | 2   | SEQ    | u32, big-endian: the line's number; it starts from the clock, one up for each line |
+//! | 3   | TIME   | u64, big-endian: when the line was said, UTC milliseconds since 1970 |
+//! | 4   | NAME   | UTF-8, max. 32 bytes: the talker's name |
+//! | 5   | TEXT   | UTF-8: the line, cut on a character so that the whole UDW stays within 255 bytes |
 //!
-//! Each seat listens to one talker: an ST 2110-40 stream that Discovery heard (its SDP gives the group and port),
-//! this Tap's own room ("@own", a test on one box), a group and port, or an MXL data flow on this machine
-//! ("mxl:<flow id>"). Each network seat has its own socket; an MXL seat reads its flow's new grains each 100 ms.
+//! SENDER and SEQ must be there; a reader skips a tag it does not know. A record without TEXT is a presence packet: it
+//! carries the sender and the name, once a second, so that each seat shows who talks there before the first line.
+//!
+//! The room sends to 239.40.<host octet 4>.2:5040 (127.0.0.1 in WBS_DRY_RUN), RTP payload type 100. A line goes out
+//! at once (the next 20 ms turn of the loop), then each 100 ms: 10 times in all (about 1 s), so that a lost packet
+//! does not lose the line. A receiver drops the repeats by the sender and the sequence. Discovery announces the room
+//! over SAP (owner "anc-chat"). The send obeys the install profile (profile::refuse_transmit), as the ADG-40 does.
+//!
+//! Each seat listens to one talker, set by an address (parse_addr): an ANC address "<group>[:<port>]", a pointer to
+//! an MXL data flow on this machine "mxl:<flow id>", this Tap's own room ("@own", a test on one box), or the
+//! Discovery key of an ST 2110-40 stream (its SDP gives the group and port). "/<sender>" after an address keeps only
+//! that person's lines (8 hex digits, the SENDER field). My own address is "<my group>:5040/<my sender>". Each network
+//! seat has its own socket; an MXL seat reads its flow's new grains each 100 ms.
 //!
 //! MXL (when `mxl` is on, the default): each talker's chat ANC is also written as an MXL data flow
 //! (urn:x-nmos:format:data, video/smpte291, 100 grains a second, in domain-wbs-anc), one flow for me and one for each
@@ -29,9 +46,10 @@
 //! Without libmxl the room works over the network alone and the face shows MXL off. MXL is local shared memory, not
 //! a network transmitter: the install profile's refuse_transmit stops the network send only.
 //!
-//! Each new line (mine and each talker's) goes once into the Tap's log ("anc-chat", "<TC100> NAME: text") and into
-//! anc-chat.jsonl beside the log: the whole transcript, with no five-minute cap. The room keeps the last 200 lines
-//! in memory for the face.
+//! Each new line (mine and each talker's) goes once into the Tap's log ("anc-chat", "<TC100> NAME: text", the TC100
+//! of the line's TIME) and into anc-chat.jsonl beside the log: the whole transcript, with no five-minute cap. The room
+//! keeps the last 200 lines in memory for the face. How long the log is kept is still open (the owner, 2026-12-14);
+//! until then this stays as it was.
 //!
 //! Used by lib.rs (the API, the devices list, the start), store.rs (the settings) and plugin.rs (the parameters).
 
@@ -40,7 +58,7 @@ use std::collections::VecDeque;
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use wbs_plugin::services;
@@ -66,8 +84,23 @@ const PRESENCE: Duration = Duration::from_secs(1);
 const MAX_NAME: usize = 32;
 /// The max. bytes of a whole UDW (ST 291 Data_Count is 8 bits).
 const MAX_UDW: usize = 255;
-/// The sequences that a seat keeps to drop repeats. Why: a line repeats 10 times; 64 is more than enough.
+/// The (sender, sequence) pairs that a seat keeps to drop repeats. Why: a line repeats 10 times; 64 is more than enough.
 const SEEN: usize = 64;
+/// The first byte of a chat UDW: the format of its fields. Why: a later format can be told apart.
+pub(crate) const FORMAT: u8 = 1;
+/// The tags of a chat line's fields (see the table at the top). Why: encode and decode share them.
+pub(crate) mod tag {
+    pub const SENDER: u8 = 1;
+    pub const SEQ: u8 = 2;
+    pub const TIME: u8 = 3;
+    pub const NAME: u8 = 4;
+    pub const TEXT: u8 = 5;
+}
+/// The bytes of a record before its name and text: the format byte, SENDER, SEQ, TIME, and the tag and length of
+/// NAME and TEXT. Why: the text gets what is left of 255 bytes.
+const FIXED: usize = 1 + (2 + 4) + (2 + 4) + (2 + 8) + 2 + 2;
+/// Set when a line waits to go out at once. Why: the owner: a line goes out over ANC at once when Enter is hit.
+static SAY_NOW: AtomicBool = AtomicBool::new(false);
 /// The seat source that is this Tap's own room. Why: a test of the room on one box.
 pub(crate) const OWN: &str = "@own";
 /// The start of a seat source that is an MXL data flow ("mxl:<flow id>"). Why: a seat can listen to an MXL flow.
@@ -122,60 +155,105 @@ fn cut(s: &str, max: usize) -> &str {
     &s[..n]
 }
 
-/// One chat line on the wire: its sequence, the talker's name and the text (empty = presence).
+/// One chat line on the wire, as its metadata fields: who (SENDER, NAME), its number (SEQ), when (TIME) and what
+/// (TEXT; empty = presence).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Msg {
-    pub(crate) seq: u16,
+    pub(crate) sender: u32,
+    pub(crate) seq: u32,
+    /// UTC milliseconds since 1970 (0 = not sent).
+    pub(crate) time_ms: u64,
     pub(crate) name: String,
     pub(crate) text: String,
 }
 
-/// Gives the UDW of a chat line: seq (u16), name length (u8), name, text. The name is cut to 32 bytes and the text
-/// to what is left of 255 bytes, each on a character.
+/// Adds one field (tag, length, value) to a record. Why: encode() writes each field the same way.
+fn field(b: &mut Vec<u8>, tag: u8, v: &[u8]) {
+    b.push(tag);
+    b.push(v.len() as u8);
+    b.extend_from_slice(v);
+}
+
+/// Gives the UDW of a chat line: the format byte, then SENDER, SEQ, TIME, NAME and (when there is text) TEXT. The
+/// name is cut to 32 bytes and the text to what is left of 255 bytes, each on a character.
 ///
-/// Why: the sender writes each line with it, and the tests read it back with decode().
-pub(crate) fn encode(seq: u16, name: &str, text: &str) -> Vec<u8> {
-    let name = cut(name, MAX_NAME);
-    let text = cut(text, MAX_UDW - 3 - name.len());
-    let mut b = Vec::with_capacity(3 + name.len() + text.len());
-    b.extend_from_slice(&seq.to_be_bytes());
-    b.push(name.len() as u8);
-    b.extend_from_slice(name.as_bytes());
-    b.extend_from_slice(text.as_bytes());
+/// Why: the room writes each line and each presence with it, and the seats read it back with decode().
+pub(crate) fn encode(m: &Msg) -> Vec<u8> {
+    let name = cut(&m.name, MAX_NAME);
+    let text = cut(&m.text, MAX_UDW - FIXED - name.len());
+    let mut b = Vec::with_capacity(FIXED + name.len() + text.len());
+    b.push(FORMAT);
+    field(&mut b, tag::SENDER, &m.sender.to_be_bytes());
+    field(&mut b, tag::SEQ, &m.seq.to_be_bytes());
+    field(&mut b, tag::TIME, &m.time_ms.to_be_bytes());
+    field(&mut b, tag::NAME, name.as_bytes());
+    if !text.is_empty() {
+        field(&mut b, tag::TEXT, text.as_bytes());
+    }
     b
 }
 
-/// Reads the UDW of a chat line. Gives None when it is shorter than its header or its name.
+/// Reads the UDW of a chat line. Gives None when the format byte is not 1, a field runs past the end, a number
+/// field has the wrong length, or SENDER or SEQ is missing. A tag it does not know is skipped.
 ///
 /// Why: each seat reads each 50 / 02 packet with it.
 pub(crate) fn decode(udw: &[u8]) -> Option<Msg> {
-    if udw.len() < 3 {
+    let (&format, mut rest) = udw.split_first()?;
+    if format != FORMAT {
         return None;
     }
-    let nl = udw[2] as usize;
-    let name = udw.get(3..3 + nl)?;
-    Some(Msg {
-        seq: u16::from_be_bytes([udw[0], udw[1]]),
-        name: String::from_utf8_lossy(name).into_owned(),
-        text: String::from_utf8_lossy(&udw[3 + nl..]).into_owned(),
-    })
+    let (mut sender, mut seq, mut time_ms, mut name, mut text) = (None, None, 0u64, String::new(), String::new());
+    while !rest.is_empty() {
+        let (&t, after) = rest.split_first()?;
+        let (&n, after) = after.split_first()?;
+        let v = after.get(..n as usize)?;
+        rest = &after[n as usize..];
+        match t {
+            tag::SENDER => sender = Some(u32::from_be_bytes(v.try_into().ok()?)),
+            tag::SEQ => seq = Some(u32::from_be_bytes(v.try_into().ok()?)),
+            tag::TIME => time_ms = u64::from_be_bytes(v.try_into().ok()?),
+            tag::NAME => name = String::from_utf8_lossy(v).into_owned(),
+            tag::TEXT => text = String::from_utf8_lossy(v).into_owned(),
+            _ => {}
+        }
+    }
+    Some(Msg { sender: sender?, seq: seq?, time_ms, name, text })
 }
 
-/// One line of the transcript: when, the TC100 timecode, the seat (0 = me, 1-5 = the talkers), who and what.
+/// Gives my sender id: a hash of this Tap's address, never 0. Why: the same talker after a restart or a rename.
+pub(crate) fn my_sender() -> u32 {
+    wbs_sdp::fnv(&format!("adc40-{}", wbs_net::host_v4())).max(1)
+}
+
+/// Gives a sender id as the 8 hex digits of an address. Why: the face, the API and the transcript show it.
+pub(crate) fn hex(sender: u32) -> String {
+    format!("{sender:08X}")
+}
+
+/// Gives UTC milliseconds since 1970 now. Why: the TIME field of my lines.
+fn utc_ms() -> u64 {
+    (wbs_common::now_f64() * 1000.0) as u64
+}
+
+/// One line of the transcript: when it was said (the sender's TIME) and its TC100 timecode, when it was heard, the
+/// seat (0 = me, 1-5 = the talkers), the sender, who and what.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Line {
     pub(crate) at: f64,
     pub(crate) tc: String,
+    pub(crate) heard: f64,
     pub(crate) seat: usize,
+    pub(crate) sender: u32,
     pub(crate) name: String,
     pub(crate) text: String,
-    pub(crate) seq: u16,
+    pub(crate) seq: u32,
 }
 
 impl Line {
     /// Gives the line as JSON. Why: the API and the transcript file write the same fields.
     fn json(&self) -> Value {
-        json!({"at": (self.at * 1000.0).round() / 1000.0, "tc": self.tc, "seat": self.seat, "name": self.name, "text": self.text, "seq": self.seq})
+        let r = |t: f64| (t * 1000.0).round() / 1000.0;
+        json!({"at": r(self.at), "tc": self.tc, "heard": r(self.heard), "seat": self.seat, "sender": hex(self.sender), "name": self.name, "text": self.text, "seq": self.seq})
     }
 }
 
@@ -195,25 +273,45 @@ pub(crate) struct Seat {
     /// "" = an empty seat (or an MXL seat: src "mxl:<flow id>").
     pub(crate) group: String,
     pub(crate) port: u16,
+    /// Only this person's lines (the SENDER field), or anyone's (None). Why: an address can carry "/<sender>".
+    pub(crate) sender: Option<u32>,
     // What came.
     /// The MXL flow that this seat's lines are written to (a network seat), or that it reads (an MXL seat).
     mxl_flow: String,
     /// The last grain index that an MXL seat read (0: not read yet).
     mxl_last: u64,
     talker: String,
+    /// The SENDER of the last packet that the seat took.
+    heard_sender: Option<u32>,
     packets: u64,
     lines: u64,
     last_at: f64,
     line_at: f64,
     last_line: String,
-    seen: VecDeque<u16>,
+    seen: VecDeque<(u32, u32)>,
     error: String,
 }
 
 impl Seat {
     /// Sets the counts and readings to zero and keeps the settings. Why: a new source starts the seat again.
     fn clear(&mut self) {
-        *self = Seat { src: std::mem::take(&mut self.src), src_name: std::mem::take(&mut self.src_name), name: std::mem::take(&mut self.name), group: std::mem::take(&mut self.group), port: self.port, ..Default::default() };
+        *self = Seat { src: std::mem::take(&mut self.src), src_name: std::mem::take(&mut self.src_name), name: std::mem::take(&mut self.name), group: std::mem::take(&mut self.group), port: self.port, sender: self.sender, ..Default::default() };
+    }
+    /// Gives the seat's address as parse_addr reads it: "@own", "mxl:<flow id>" or "<group>:<port>" (also for a
+    /// Discovery stream), and "/<sender>" when the seat keeps one person's lines; "" for an empty seat. Why: the face
+    /// shows it and gives it back to the keyboard; the API and the devices list give it.
+    pub(crate) fn addr(&self) -> String {
+        let base = if self.src == OWN || self.mxl_id().is_some() {
+            self.src.clone()
+        } else if !self.group.is_empty() {
+            format!("{}:{}", self.group, self.port)
+        } else {
+            String::new()
+        };
+        match self.sender {
+            Some(s) if !base.is_empty() => format!("{base}/{}", hex(s)),
+            _ => base,
+        }
     }
     /// Gives the MXL flow id of an MXL seat. Why: the chat loop reads it, and the network loop leaves it out.
     fn mxl_id(&self) -> Option<&str> {
@@ -236,10 +334,12 @@ pub(crate) struct Room {
     pub(crate) enable: bool,
     pub(crate) name: String,
     pub(crate) seats: Vec<Seat>,
-    seq: u16,
+    /// My SENDER id (my_sender()).
+    pub(crate) sender: u32,
+    seq: u32,
     lines: VecDeque<Line>,
     /// The lines that repeat: (seq, UDW, sends left).
-    outbox: VecDeque<(u16, Vec<u8>, u8)>,
+    outbox: VecDeque<(u32, Vec<u8>, u8)>,
     said: String,
     sent: u64,
     error: String,
@@ -263,7 +363,8 @@ impl Room {
             enable: false,
             name,
             seats: (0..SEATS).map(|_| Seat { port: DEFAULT_PORT, ..Default::default() }).collect(),
-            seq: (wbs_common::now_f64() * 1000.0) as u64 as u16,
+            sender: my_sender(),
+            seq: utc_ms() as u32,
             lines: VecDeque::new(),
             outbox: VecDeque::new(),
             said: String::new(),
@@ -278,29 +379,38 @@ impl Room {
         }
     }
 
-    /// Puts my line in the outbox and gives it as a Line. Why: a POST with a line and the tests say a line.
-    fn say(&mut self, text: &str, tc: String) -> Line {
+    /// Puts my line in the outbox as a metadata record, stamped now, and gives it as a Line (as the seats will read
+    /// it: cut to fit). Why: a POST with a line and the tests say a line.
+    fn say(&mut self, text: &str) -> Line {
         self.seq = self.seq.wrapping_add(1);
-        let udw = encode(self.seq, &self.name, text);
+        let now = utc_ms();
+        let udw = encode(&Msg { sender: self.sender, seq: self.seq, time_ms: now, name: self.name.clone(), text: text.to_string() });
         let text = decode(&udw).map(|m| m.text).unwrap_or_default();
         self.outbox.push_back((self.seq, udw, REPEATS));
         self.said = text.clone();
-        Line { at: wbs_common::now_f64(), tc, seat: 0, name: self.name.clone(), text, seq: self.seq }
+        let at = now as f64 / 1000.0;
+        Line { at, tc: tc_of_ms(now), heard: at, seat: 0, sender: self.sender, name: self.name.clone(), text, seq: self.seq }
     }
 
     /// Gives the ANC packets of one send: each line that repeats (one send less), else a presence packet when
     /// `presence`. Why: the chat thread sends them in one RTP packet.
     fn frame(&mut self, presence: bool) -> Vec<AncPacket> {
+        let pkt = |udw: Vec<u8>| AncPacket { c: false, line: 12, hoffset: 0, stream: None, did: TEXT_DID, sdid: CHAT_SDID, udw };
         let mut out = Vec::new();
         for (_, udw, left) in self.outbox.iter_mut() {
-            out.push(AncPacket { c: false, line: 12, hoffset: 0, stream: None, did: TEXT_DID, sdid: CHAT_SDID, udw: udw.clone() });
+            out.push(pkt(udw.clone()));
             *left -= 1;
         }
         self.outbox.retain(|(_, _, left)| *left > 0);
         if out.is_empty() && presence {
-            out.push(AncPacket { c: false, line: 12, hoffset: 0, stream: None, did: TEXT_DID, sdid: CHAT_SDID, udw: encode(self.seq, &self.name, "") });
+            out.push(pkt(encode(&Msg { sender: self.sender, seq: self.seq, time_ms: utc_ms(), name: self.name.clone(), text: String::new() })));
         }
         out
+    }
+
+    /// Gives my ANC address, "<my group>:5040/<my sender>". Why: the other people type it into one of their seats.
+    fn addr(&self) -> String {
+        format!("{}:{DEFAULT_PORT}/{}", chat_group(), hex(self.sender))
     }
 
     /// Keeps a line in memory (the last 200). Why: the face shows the last lines.
@@ -324,34 +434,40 @@ pub(crate) fn room() -> &'static Mutex<Room> {
 /// Increases each time that the seats must join again. Why: the chat thread compares it to its own count.
 static SEAT_GEN: AtomicU64 = AtomicU64::new(0);
 
-/// Takes one chat message on a seat. A presence packet or a repeat gives None; a new line gives the Line.
+/// Takes one chat message on a seat. Another person's message (the seat keeps one sender), a presence packet or a
+/// repeat gives None; a new line gives the Line, stamped with the sender's TIME (else `now`, when it was heard).
 ///
-/// Why: each seat drops the repeats by the sequence (the seat is the talker).
-fn hear(seat: &mut Seat, idx: usize, m: Msg, now: f64, tc: &str) -> Option<Line> {
+/// Why: each seat drops the repeats by the sender and the sequence, and shows only its person's lines.
+fn hear(seat: &mut Seat, idx: usize, m: Msg, now: f64) -> Option<Line> {
+    if seat.sender.is_some_and(|s| s != m.sender) {
+        return None;
+    }
     seat.packets += 1;
     seat.last_at = now;
+    seat.heard_sender = Some(m.sender);
     if !m.name.is_empty() {
         seat.talker = m.name.clone();
     }
-    if m.text.is_empty() || seat.seen.contains(&m.seq) {
+    if m.text.is_empty() || seat.seen.contains(&(m.sender, m.seq)) {
         return None;
     }
-    seat.seen.push_back(m.seq);
+    seat.seen.push_back((m.sender, m.seq));
     while seat.seen.len() > SEEN {
         seat.seen.pop_front();
     }
     seat.lines += 1;
     seat.line_at = now;
     seat.last_line = m.text.clone();
-    Some(Line { at: now, tc: tc.to_string(), seat: idx + 1, name: if seat.name.is_empty() { m.name } else { seat.name.clone() }, text: m.text, seq: m.seq })
+    let (at, tc) = if m.time_ms > 0 { (m.time_ms as f64 / 1000.0, tc_of_ms(m.time_ms)) } else { (now, tc_of_ms((now * 1000.0) as u64)) };
+    Some(Line { at, tc, heard: now, seat: idx + 1, sender: m.sender, name: if seat.name.is_empty() { m.name } else { seat.name.clone() }, text: m.text, seq: m.seq })
 }
 
 /// Reads one datagram on a seat: the RTP header, each ANC packet, each 50 / 02 chat line. Gives the new lines.
 ///
 /// Why: the tests read a datagram as the chat thread does (rtp_packets, then hear_all).
 #[cfg(test)]
-fn take(b: &[u8], seat: &mut Seat, idx: usize, now: f64, tc: &str) -> Vec<Line> {
-    hear_all(&rtp_packets(b), seat, idx, now, tc)
+fn take(b: &[u8], seat: &mut Seat, idx: usize, now: f64) -> Vec<Line> {
+    hear_all(&rtp_packets(b), seat, idx, now)
 }
 
 /// Gives the chat packets of one RTP datagram. Why: a network seat reads them, and writes them to its MXL flow.
@@ -360,16 +476,14 @@ fn rtp_packets(b: &[u8]) -> Vec<AncPacket> {
 }
 
 /// Takes chat packets on a seat and gives the new lines. Why: the network and the MXL seats share it.
-fn hear_all(pkts: &[AncPacket], seat: &mut Seat, idx: usize, now: f64, tc: &str) -> Vec<Line> {
-    pkts.iter().filter_map(|p| decode(&p.udw)).filter_map(|m| hear(seat, idx, m, now, tc)).collect()
+fn hear_all(pkts: &[AncPacket], seat: &mut Seat, idx: usize, now: f64) -> Vec<Line> {
+    pkts.iter().filter_map(|p| decode(&p.udw)).filter_map(|m| hear(seat, idx, m, now)).collect()
 }
 
-/// Gives the TC100 UTC timecode now, as the TCG labels it. Why: each line of the log starts with it.
-fn tc_now() -> String {
-    let tai = wbs_common::current_tai_ns() as u128;
-    let utc_ns = tai.saturating_sub(wbs_common::TAI_OFFSET_SEC as u128 * 1_000_000_000);
-    let n = ((utc_ns % (86_400u128 * 1_000_000_000)) * FPS as u128 / 1_000_000_000) as u64;
-    crate::tc100(n).to_string()
+/// Gives the TC100 UTC timecode of a time (UTC milliseconds since 1970), as the TCG labels it. Why: each line of the
+/// log and the transcript starts with the timecode of the line's TIME.
+fn tc_of_ms(ms: u64) -> String {
+    crate::tc100((ms % 86_400_000) * FPS / 1000).to_string()
 }
 
 /// Gives the path of the transcript, anc-chat.jsonl beside the Tap's log. Why: every line is kept there.
@@ -402,40 +516,132 @@ fn mxl_label(sources: &[Value], id: &str) -> String {
         .unwrap_or_else(|| format!("MXL {}", &id[..id.len().min(8)]))
 }
 
-/// Sets one seat from a POST object: src (a Discovery key, OWN, "mxl:<flow id>", or "" = empty), name, group, port.
+/// What a seat's address points at (parse_addr).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Target {
+    /// An empty seat ("" or NONE).
+    Empty,
+    /// This Tap's own room ("@own" or THIS TAP).
+    Own,
+    /// An MXL data flow on this machine ("mxl:<flow id>"; the id in small letters).
+    Mxl(String),
+    /// An ANC address: a group (or any IPv4 address) and a port ("<group>[:<port>]", the port 5040 when left out).
+    Net(Ipv4Addr, u16),
+    /// The Discovery key (or name) of an ST 2110-40 stream.
+    Key(String),
+}
+
+/// Reads a seat's address: "<group>[:<port>]", "mxl:<flow id>", "@own" / "THIS TAP", "" / "NONE", else a Discovery
+/// key; then "/<sender>" (1 to 8 hex digits) keeps only that person's lines. Letters may be in either case (the dot
+/// keyboard types capitals). A "/…" after a Discovery key stays part of the key.
+///
+/// Why: the owner (2026-12-14): each seat is set by an ANC address, or by a pointer to a flow to read.
+pub(crate) fn parse_addr(s: &str) -> Result<(Target, Option<u32>), String> {
+    let t = s.trim();
+    let (base, sender) = match t.rsplit_once('/') {
+        Some((b, h)) if (1..=8).contains(&h.len()) && h.chars().all(|c| c.is_ascii_hexdigit()) => (b.trim(), u32::from_str_radix(h, 16).ok()),
+        _ => (t, None),
+    };
+    let low = base.to_ascii_lowercase();
+    let target = if base.is_empty() || low == "none" {
+        Target::Empty
+    } else if low == OWN || low == "this tap" {
+        Target::Own
+    } else if let Some(id) = low.strip_prefix(MXL) {
+        let id = id.trim();
+        if id.is_empty() {
+            return Err("mxl: needs a flow id".into());
+        }
+        Target::Mxl(id.to_string())
+    } else if let Ok(a) = base.parse::<SocketAddrV4>() {
+        if a.port() == 0 {
+            return Err("port 1 … 65535".into());
+        }
+        Target::Net(*a.ip(), a.port())
+    } else if let Ok(ip) = base.parse::<Ipv4Addr>() {
+        Target::Net(ip, DEFAULT_PORT)
+    } else {
+        // Not an address: the whole text is a Discovery key.
+        return Ok((Target::Key(t.to_string()), None));
+    };
+    let sender = if target == Target::Empty { None } else { sender };
+    Ok((target, sender))
+}
+
+/// Points a seat at a target. `sources` are the MXL data flows of the last look. Why: seat_post sets a seat from an
+/// address or from a pick in the face's list through it.
+fn seat_set(s: &mut Seat, target: Target, sources: &[Value]) -> Result<(), String> {
+    match target {
+        Target::Empty => {
+            s.src.clear();
+            s.src_name.clear();
+            s.group.clear();
+            s.sender = None;
+        }
+        Target::Mxl(id) => {
+            // An MXL data flow on this machine: its label from the last look, else the id.
+            s.src_name = mxl_label(sources, &id);
+            s.src = format!("{MXL}{id}");
+            s.group.clear();
+        }
+        Target::Own => {
+            s.src = OWN.into();
+            s.src_name = "THIS TAP".into();
+            s.group = dest().to_string();
+            s.port = DEFAULT_PORT;
+        }
+        Target::Net(g, p) => {
+            s.src.clear();
+            s.src_name.clear();
+            s.group = g.to_string();
+            s.port = p;
+        }
+        Target::Key(src) => {
+            let found = rx::anc_sources().into_iter().find(|x| x["key"].as_str() == Some(&src) || x["name"].as_str() == Some(&src));
+            let found = found.ok_or_else(|| format!("no ST 2110-40 stream {src} heard"))?;
+            let (g, p) = rx::sdp_dest(found["sdp"].as_str().unwrap_or_default()).ok_or("its SDP has no group and port")?;
+            s.src = found["key"].as_str().unwrap_or(&src).to_string();
+            s.src_name = found["name"].as_str().unwrap_or(&src).to_string();
+            s.group = g.to_string();
+            s.port = p;
+        }
+    }
+    Ok(())
+}
+
+/// Sets one seat from a POST object: addr (an address, see parse_addr), or src (a Discovery key, OWN,
+/// "mxl:<flow id>", or "" = empty), sender (8 hex digits, "" = anyone), name (the seat's label), group, port.
 /// `sources` are the MXL data flows of the last look.
 ///
-/// Why: the face picks a seat's source, and a script can give a group and port.
+/// Why: the face sets a seat by a typed address or a pick in its list, and a script can give a group and port.
 fn seat_post(s: &mut Seat, o: &Map<String, Value>, sources: &[Value]) -> Result<bool, String> {
     let mut rejoin = false;
     if let Some(v) = o.get("name").and_then(Value::as_str) {
         s.name = cut(v.trim(), MAX_NAME).to_string();
     }
-    if let Some(src) = o.get("src").and_then(Value::as_str) {
-        if src.is_empty() {
-            s.src.clear();
-            s.src_name.clear();
-            s.group.clear();
-        } else if let Some(id) = src.strip_prefix(MXL).filter(|id| !id.is_empty()) {
-            // An MXL data flow on this machine: its label from the last look, else the id.
-            let label = mxl_label(sources, id);
-            s.src = src.to_string();
-            s.src_name = label;
-            s.group.clear();
-        } else if src == OWN {
-            s.src = OWN.into();
-            s.src_name = "THIS TAP".into();
-            s.group = dest().to_string();
-            s.port = DEFAULT_PORT;
-        } else {
-            let found = rx::anc_sources().into_iter().find(|x| x["key"].as_str() == Some(src) || x["name"].as_str() == Some(src));
-            let found = found.ok_or_else(|| format!("no ST 2110-40 stream {src} heard"))?;
-            let (g, p) = rx::sdp_dest(found["sdp"].as_str().unwrap_or_default()).ok_or("its SDP has no group and port")?;
-            s.src = found["key"].as_str().unwrap_or(src).to_string();
-            s.src_name = found["name"].as_str().unwrap_or(src).to_string();
-            s.group = g.to_string();
-            s.port = p;
+    if let Some(a) = o.get("addr").and_then(Value::as_str) {
+        let (target, sender) = parse_addr(a)?;
+        seat_set(s, target, sources)?;
+        if !s.src.is_empty() || !s.group.is_empty() {
+            s.sender = sender;
         }
+        rejoin = true;
+    } else if let Some(src) = o.get("src").and_then(Value::as_str) {
+        let target = if src.is_empty() {
+            Target::Empty
+        } else if src == OWN {
+            Target::Own
+        } else if let Some(id) = src.strip_prefix(MXL).filter(|id| !id.is_empty()) {
+            Target::Mxl(id.to_string())
+        } else {
+            Target::Key(src.to_string())
+        };
+        seat_set(s, target, sources)?;
+        rejoin = true;
+    }
+    if let Some(v) = o.get("sender").and_then(Value::as_str) {
+        let v = v.trim();
+        s.sender = if v.is_empty() { None } else { Some(u32::from_str_radix(v, 16).map_err(|_| format!("sender {v}: 8 hex digits"))?) };
         rejoin = true;
     }
     if let Some(v) = o.get("group").and_then(Value::as_str) {
@@ -506,8 +712,9 @@ pub(crate) fn chat_post(o: &Map<String, Value>) -> Result<(), String> {
                     r.enable = true;
                     SEAT_GEN.fetch_add(1, Ordering::Relaxed);
                 }
-                let l = r.say(text, tc_now());
+                let l = r.say(text);
                 r.keep(l.clone());
+                SAY_NOW.store(true, Ordering::Relaxed);
                 Some(l)
             }
             None => None,
@@ -584,7 +791,7 @@ fn mxl_read_in(room: &Mutex<Room>, sdk: &dyn services::MxlSdk) -> Vec<Line> {
     };
     for (i, id, last) in want {
         let res = sdk.data_read(&id, last);
-        let (now, tc) = (wbs_common::now_f64(), tc_now());
+        let now = wbs_common::now_f64();
         let new = {
             let mut r = lock(room);
             // The seat may have changed while the read ran.
@@ -599,7 +806,7 @@ fn mxl_read_in(room: &Mutex<Room>, sdk: &dyn services::MxlSdk) -> Vec<Line> {
                     seat.mxl_flow = id.clone();
                     seat.error.clear();
                     for g in grains {
-                        lines.extend(hear_all(&grain_packets(&g), seat, i, now, &tc));
+                        lines.extend(hear_all(&grain_packets(&g), seat, i, now));
                     }
                 }
                 Err(e) => r.seats[i].error = e,
@@ -673,14 +880,14 @@ pub(crate) fn chat_loop() {
         for (i, s) in socks.iter().enumerate() {
             let Some(s) = s else { continue };
             while let Ok((n, _)) = s.recv_from(&mut buf) {
-                let (now, tc) = (wbs_common::now_f64(), tc_now());
+                let now = wbs_common::now_f64();
                 let pkts = rtp_packets(&buf[..n]);
                 if pkts.is_empty() {
                     continue;
                 }
                 let new = {
                     let mut r = lock(room());
-                    let lines = hear_all(&pkts, &mut r.seats[i], i, now, &tc);
+                    let lines = hear_all(&pkts, &mut r.seats[i], i, now);
                     for l in &lines {
                         r.keep(l.clone());
                     }
@@ -692,7 +899,8 @@ pub(crate) fn chat_loop() {
         }
         // Each TICK: read the MXL seats, then send my frame to the network (unless the install profile allows no
         // transmitter) and to my MXL flow.
-        if last_tick.elapsed() >= TICK {
+        // A line just said goes out at once (the owner: Enter, and it goes out over ANC at once).
+        if last_tick.elapsed() >= TICK || SAY_NOW.swap(false, Ordering::Relaxed) {
             last_tick = Instant::now();
             mxl_read_seats();
             let presence = last_presence.is_none_or(|t| t.elapsed() >= PRESENCE);
@@ -769,6 +977,8 @@ fn chat_json_of(r: &Room) -> Value {
     let age = |t: f64| if t > 0.0 { ((now - t) * 10.0).round() / 10.0 } else { -1.0 };
     json!({
         "enable": r.enable, "name": r.name, "line": r.said, "group": chat_group().to_string(), "port": DEFAULT_PORT,
+        // My address (what the other people type into a seat) and my SENDER id.
+        "addr": r.addr(), "sender": hex(r.sender),
         "dest": format!("{}:{DEFAULT_PORT}", dest()), "sent": r.sent, "error": r.error, "rate": TC_NAME,
         "refused": wbs_common::profile::refuse_transmit(),
         // MXL: `mxl` is the setting; `mxl_on` = it writes (the setting and libmxl loaded).
@@ -781,6 +991,8 @@ fn chat_json_of(r: &Room) -> Value {
             "group": s.group, "port": s.port, "packets": s.packets, "lines": s.lines,
             "age_s": age(s.last_at), "line_age_s": age(s.line_at), "last_line": s.last_line, "error": s.error,
             "kind": if s.mxl_id().is_some() { "mxl" } else if s.group.is_empty() { "" } else { "net" }, "mxl_flow": s.mxl_flow,
+            // The address as typed (parse_addr), the person it keeps ("" = anyone) and the sender last heard.
+            "addr": s.addr(), "sender": s.sender.map(hex).unwrap_or_default(), "heard_sender": s.heard_sender.map(hex).unwrap_or_default(),
         })).collect::<Vec<_>>(),
         "lines": r.lines.iter().rev().take(SHOWN).rev().map(Line::json).collect::<Vec<_>>(),
     })
@@ -790,12 +1002,12 @@ fn chat_json_of(r: &Room) -> Value {
 pub(crate) fn save_json(r: &Room) -> Value {
     json!({
         "enable": r.enable, "name": r.name, "mxl": r.mxl,
-        "seats": r.seats.iter().map(|s| json!({"src": s.src, "src_name": s.src_name, "name": s.name, "group": s.group, "port": s.port})).collect::<Vec<_>>(),
+        "seats": r.seats.iter().map(|s| json!({"src": s.src, "src_name": s.src_name, "name": s.name, "group": s.group, "port": s.port, "sender": s.sender.map(hex).unwrap_or_default()})).collect::<Vec<_>>(),
     })
 }
 
 /// Reads the saved settings into a room. A seat keeps its group and port as saved (Discovery may not have heard
-/// the stream yet), or its MXL flow. A bad group or port leaves the seat empty. MXL is on unless saved off. Why: store.rs loads them at the start.
+/// the stream yet), or its MXL flow, and the person it keeps. A bad group or port leaves the seat empty. MXL is on unless saved off. Why: store.rs loads them at the start.
 pub(crate) fn load_json(r: &mut Room, v: &Value) {
     let st = |o: &Value, k: &str| o[k].as_str().unwrap_or_default().to_string();
     if let Some(n) = v["name"].as_str().map(str::trim).filter(|n| !n.is_empty()) {
@@ -814,6 +1026,7 @@ pub(crate) fn load_json(r: &mut Room, v: &Value) {
             name: cut(&st(o, "name"), MAX_NAME).to_string(),
             group: if ok && !mxl { group } else { String::new() },
             port: port.unwrap_or(DEFAULT_PORT),
+            sender: if ok { u32::from_str_radix(o["sender"].as_str().unwrap_or_default(), 16).ok() } else { None },
             ..Default::default()
         };
     }
@@ -831,7 +1044,7 @@ pub(crate) fn device() -> wbs_plugin::Device {
         label: "ADC-40".into(),
         kind: "anc-chat".into(),
         on: r.enable,
-        reads: if r.enable { r.seats.iter().filter(|s| s.taken()).map(|s| if s.src.is_empty() { format!("{}:{}", s.group, s.port) } else { s.src.clone() }).collect() } else { Vec::new() },
+        reads: if r.enable { r.seats.iter().filter(|s| s.taken()).map(Seat::addr).collect() } else { Vec::new() },
         writes: std::iter::once(&r.mxl_flow).chain(r.seats.iter().filter(|s| s.mxl_id().is_none()).map(|s| &s.mxl_flow)).filter(|f| !f.is_empty()).cloned().collect(),
         endpoints: vec!["/api/anc#chat".into()],
         extra: json!({"group": chat_group().to_string(), "port": DEFAULT_PORT, "group_port": gp, "dest": format!("{}:{DEFAULT_PORT}", dest()), "name": r.name, "enabled": r.enable, "sent": r.sent, "error": r.error, "mxl": r.mxl && r.mxl_loaded, "mxl_flow": r.mxl_flow}),
@@ -842,51 +1055,127 @@ pub(crate) fn device() -> wbs_plugin::Device {
 mod tests {
     use super::*;
 
+    /// Gives a chat line from BOB (sender 0xB0B), said at 13:45:07.870 UTC on 2026-12-14.
+    fn bob(seq: u32, text: &str) -> Msg {
+        Msg { sender: 0xB0B, seq, time_ms: 1_797_255_907_870, name: "BOB".into(), text: text.into() }
+    }
+
     #[test]
-    fn a_line_round_trips_with_utf8() {
-        let b = encode(513, "ANTHONY", "Café ☕ on air");
-        assert_eq!(&b[..3], &[2, 1, 7]);
-        assert_eq!(decode(&b), Some(Msg { seq: 513, name: "ANTHONY".into(), text: "Café ☕ on air".into() }));
-        assert_eq!(decode(&[0, 1]), None, "shorter than the header");
-        assert_eq!(decode(&[0, 1, 9, b'A']), None, "shorter than its name");
+    fn a_line_is_metadata_fields_and_round_trips_with_utf8() {
+        let m = Msg { sender: 0xDEAD_BEEF, seq: 70_000, time_ms: 1_797_255_907_870, name: "ANTHONY".into(), text: "Café ☕ on air".into() };
+        let b = encode(&m);
+        // The format byte, then each field as tag, length, value.
+        assert_eq!(b[0], FORMAT);
+        assert_eq!(&b[1..7], &[tag::SENDER, 4, 0xDE, 0xAD, 0xBE, 0xEF]);
+        assert_eq!(&b[7..13], &[tag::SEQ, 4, 0, 1, 0x11, 0x70]);
+        assert_eq!(&b[13..15], &[tag::TIME, 8]);
+        assert_eq!(u64::from_be_bytes(b[15..23].try_into().unwrap()), 1_797_255_907_870);
+        assert_eq!(&b[23..25], &[tag::NAME, 7]);
+        assert_eq!(&b[25..32], b"ANTHONY");
+        assert_eq!(&b[32..34], &[tag::TEXT, "Café ☕ on air".len() as u8]);
+        assert_eq!(&b[34..], "Café ☕ on air".as_bytes(), "the text is a field, not the whole UDW");
+        assert_eq!(decode(&b), Some(m));
+    }
+
+    #[test]
+    fn a_record_built_by_hand_decodes_and_bad_ones_do_not() {
+        // Fields in another order and a tag that this reader does not know (9): it is skipped.
+        let mut b = vec![FORMAT, tag::NAME, 3, b'B', b'O', b'B', 9, 2, 0xAA, 0xBB, tag::SEQ, 4, 0, 0, 0, 5, tag::SENDER, 4, 0, 0, 0x0B, 0x0B];
+        b.extend_from_slice(&[tag::TEXT, 2, b'H', b'I']);
+        assert_eq!(decode(&b), Some(Msg { sender: 0xB0B, seq: 5, time_ms: 0, name: "BOB".into(), text: "HI".into() }), "no TIME: 0");
+        // A presence record: no TEXT field.
+        let p = encode(&bob(5, ""));
+        assert_eq!(decode(&p).unwrap().text, "");
+        assert_eq!(decode(&[]), None, "empty");
+        assert_eq!(decode(&[2, tag::SEQ, 4, 0, 0, 0, 1]), None, "another format");
+        assert_eq!(decode(&[FORMAT, tag::SEQ, 4, 0, 0, 0, 1]), None, "no SENDER");
+        assert_eq!(decode(&[FORMAT, tag::SENDER, 4, 0, 0, 0, 1]), None, "no SEQ");
+        assert_eq!(decode(&[FORMAT, tag::SENDER, 2, 0, 1, tag::SEQ, 4, 0, 0, 0, 1]), None, "a SENDER of 2 bytes");
+        assert_eq!(decode(&[FORMAT, tag::SENDER, 4, 0, 0, 0, 1, tag::SEQ, 4, 0, 0, 0, 1, tag::TEXT, 9, b'A']), None, "a field past the end");
+        // Slice 1's plain UDW (seq, name length, name, text) is not a record.
+        assert_eq!(decode(&[2, 1, 3, b'B', b'O', b'B', b'H', b'I']), None);
     }
 
     #[test]
     fn a_long_line_is_cut_to_255_bytes_on_a_character() {
         let long = "é".repeat(300);
-        let b = encode(1, "ME", &long);
-        assert!(b.len() <= 255, "{} bytes", b.len());
+        let b = encode(&Msg { text: long.clone(), name: "ME".into(), ..bob(1, "") });
+        assert_eq!(b.len(), 255, "the whole UDW fills 255 bytes, even");
         let m = decode(&b).unwrap();
         assert!(m.text.chars().all(|c| c == 'é'), "no character cut in half");
-        assert_eq!(m.text.len(), 250, "255 less 3 less the name, even");
-        let b = encode(1, &"N".repeat(80), "x");
-        assert_eq!(b[2] as usize, MAX_NAME);
+        assert_eq!(m.text.len(), 255 - FIXED - 2);
+        let b = encode(&Msg { name: "N".repeat(80), ..bob(1, "x") });
+        assert_eq!(decode(&b).unwrap().name.len(), MAX_NAME);
+        let b = encode(&Msg { name: "N".repeat(80), ..bob(1, &long) });
+        assert!(b.len() <= 255, "{} bytes", b.len());
         // Through the ANC packet and back: ST 291 carries all 255 bytes.
-        let p = st2110_40::payload(0, 0, &[AncPacket { c: false, line: 12, hoffset: 0, stream: None, did: TEXT_DID, sdid: CHAT_SDID, udw: encode(7, "ME", &long) }]);
+        let p = st2110_40::payload(0, 0, &[AncPacket { c: false, line: 12, hoffset: 0, stream: None, did: TEXT_DID, sdid: CHAT_SDID, udw: encode(&Msg { text: long, ..bob(7, "") }) }]);
         let back = st2110_40::parse_payload(&p).unwrap();
         assert!(back.packets[0].checksum_ok);
-        assert_eq!(decode(&back.packets[0].pkt.udw).unwrap().text.len(), 250);
+        let m = decode(&back.packets[0].pkt.udw).unwrap();
+        assert_eq!((m.sender, m.seq, m.name.as_str()), (0xB0B, 7, "BOB"));
     }
 
     #[test]
     fn repeats_and_presence_are_not_new_lines() {
         let mut s = Seat::default();
-        let m = |seq: u16, t: &str| Msg { seq, name: "BOB".into(), text: t.into() };
-        assert!(hear(&mut s, 1, m(4, ""), 1.0, "TC").is_none(), "presence");
+        assert!(hear(&mut s, 1, bob(4, ""), 1.0).is_none(), "presence");
         assert_eq!(s.shown(), "BOB", "presence names the seat");
-        let l = hear(&mut s, 1, m(5, "HI"), 1.0, "TC").unwrap();
-        assert_eq!((l.seat, l.name.as_str(), l.text.as_str()), (2, "BOB", "HI"));
+        let l = hear(&mut s, 1, bob(5, "HI"), 1.0).unwrap();
+        assert_eq!((l.seat, l.name.as_str(), l.text.as_str(), l.sender), (2, "BOB", "HI", 0xB0B));
+        assert_eq!((l.at, l.tc.as_str(), l.heard), (1_797_255_907.87, "13:45:07:87", 1.0), "stamped with the sender's TIME");
         for _ in 0..9 {
-            assert!(hear(&mut s, 1, m(5, "HI"), 1.1, "TC").is_none(), "a repeat");
+            assert!(hear(&mut s, 1, bob(5, "HI"), 1.1).is_none(), "a repeat");
         }
-        assert!(hear(&mut s, 1, m(6, "HI"), 1.2, "TC").is_some(), "the same text again is a new line");
-        assert_eq!((s.lines, s.packets), (2, 12));
+        assert!(hear(&mut s, 1, bob(6, "HI"), 1.2).is_some(), "the same text again is a new line");
+        // Another person with the same sequence on the same address is not a repeat.
+        assert!(hear(&mut s, 1, Msg { sender: 0xA1A, name: "AL".into(), ..bob(6, "HI") }, 1.3).is_some());
+        assert_eq!((s.lines, s.packets), (3, 13));
+    }
+
+    #[test]
+    fn a_seat_with_a_sender_shows_only_that_persons_lines() {
+        let mut s = Seat { sender: Some(0xB0B), ..Default::default() };
+        assert!(hear(&mut s, 0, Msg { sender: 0xA1A, name: "AL".into(), ..bob(1, "NOT FOR THIS SEAT") }, 1.0).is_none());
+        assert_eq!((s.packets, s.shown().as_str()), (0, ""), "the other person is not counted and does not name the seat");
+        assert_eq!(hear(&mut s, 0, bob(2, "FOR THIS SEAT"), 1.0).unwrap().text, "FOR THIS SEAT");
+    }
+
+    #[test]
+    fn a_seat_is_set_by_an_anc_address_or_a_flow_pointer() {
+        use Target::*;
+        let p = |s: &str| parse_addr(s).unwrap();
+        assert_eq!(p("239.40.7.2:5041"), (Net(Ipv4Addr::new(239, 40, 7, 2), 5041), None));
+        assert_eq!(p(" 239.40.7.2 "), (Net(Ipv4Addr::new(239, 40, 7, 2), DEFAULT_PORT), None), "the port 5040 when left out");
+        assert_eq!(p("239.40.7.2:5040/00000B0B"), (Net(Ipv4Addr::new(239, 40, 7, 2), 5040), Some(0xB0B)));
+        assert_eq!(p("239.40.7.2/b0b"), (Net(Ipv4Addr::new(239, 40, 7, 2), 5040), Some(0xB0B)), "small letters, short");
+        assert_eq!(p("MXL:4D584C00-0000-8000-8000-000000000001"), (Mxl("4d584c00-0000-8000-8000-000000000001".into()), None), "the dot keyboard types capitals");
+        assert_eq!(p("mxl:abc/DEADBEEF"), (Mxl("abc".into()), Some(0xDEAD_BEEF)));
+        assert_eq!(p("@OWN"), (Own, None));
+        assert_eq!(p("THIS TAP/12"), (Own, Some(0x12)));
+        assert_eq!((p(""), p("NONE/12")), ((Empty, None), (Empty, None)));
+        assert_eq!(p("sap:abc/def"), (Key("sap:abc/def".into()), None), "a / after a key stays in the key");
+        assert!(parse_addr("239.40.7.2:0").is_err() && parse_addr("mxl:").is_err());
+        // Through the POST: the seat takes the address and gives it back the same.
+        let mut s = Seat { port: DEFAULT_PORT, ..Default::default() };
+        let post = |s: &mut Seat, v: Value| seat_post(s, v.as_object().unwrap(), &[]);
+        assert!(post(&mut s, json!({"addr": "239.40.7.2:5040/B0B", "name": "PRODUCER"})).unwrap());
+        assert_eq!((s.group.as_str(), s.port, s.sender, s.name.as_str(), s.taken()), ("239.40.7.2", 5040, Some(0xB0B), "PRODUCER", true));
+        assert_eq!(s.addr(), "239.40.7.2:5040/00000B0B");
+        assert!(post(&mut s, json!({"addr": "MXL:ABC"})).unwrap());
+        assert_eq!((s.mxl_id(), s.group.as_str(), s.sender, s.addr().as_str()), (Some("abc"), "", None, "mxl:abc"));
+        assert!(post(&mut s, json!({"sender": "A1A"})).unwrap());
+        assert_eq!(s.addr(), "mxl:abc/00000A1A");
+        assert!(post(&mut s, json!({"addr": "NONE"})).unwrap());
+        assert_eq!((s.taken(), s.sender, s.addr().as_str()), (false, None, ""));
+        assert!(post(&mut s, json!({"addr": "no such stream"})).is_err(), "a key that Discovery did not hear");
+        assert!(post(&mut s, json!({"sender": "XYZ"})).is_err());
     }
 
     #[test]
     fn a_line_repeats_ten_times_then_presence() {
         let mut r = Room::new("ME".into());
-        let l = r.say("HELLO", "TC".into());
+        let l = r.say("HELLO");
         assert_eq!((l.seat, l.text.as_str()), (0, "HELLO"));
         for _ in 0..REPEATS {
             let f = r.frame(true);
@@ -902,13 +1191,14 @@ mod tests {
     fn a_seat_survives_the_save_and_the_load() {
         let mut r = Room::new("ANTHONY".into());
         r.enable = true;
-        r.seats[2] = Seat { src: "sap:abc".into(), src_name: "STUDIO B CHAT".into(), name: "PRODUCER".into(), group: "239.40.7.2".into(), port: 5040, talker: "X".into(), ..Default::default() };
+        r.seats[2] = Seat { src: "sap:abc".into(), src_name: "STUDIO B CHAT".into(), name: "PRODUCER".into(), group: "239.40.7.2".into(), port: 5040, sender: Some(0xB0B), talker: "X".into(), ..Default::default() };
         let saved = serde_json::from_str::<Value>(&serde_json::to_string(&save_json(&r)).unwrap()).unwrap();
         let mut back = Room::new("OTHER".into());
         load_json(&mut back, &saved);
         assert_eq!((back.name.as_str(), back.enable), ("ANTHONY", true));
         let s = &back.seats[2];
         assert_eq!((s.src.as_str(), s.src_name.as_str(), s.name.as_str(), s.group.as_str(), s.port), ("sap:abc", "STUDIO B CHAT", "PRODUCER", "239.40.7.2", 5040));
+        assert_eq!((s.sender, s.addr().as_str()), (Some(0xB0B), "239.40.7.2:5040/00000B0B"), "the person it keeps");
         assert!(back.seats[0].group.is_empty(), "an empty seat stays empty");
         let mut bad = Room::new("X".into());
         load_json(&mut bad, &json!({"seats": [{"group": "nope", "port": 5040, "src": "k"}]}));
@@ -917,7 +1207,7 @@ mod tests {
 
     #[test]
     fn the_log_line_and_the_transcript() {
-        let l = Line { at: 1.5, tc: "13:45:07:87".into(), seat: 3, name: "BOB".into(), text: "STAND BY".into(), seq: 9 };
+        let l = Line { at: 1.5, tc: "13:45:07:87".into(), heard: 1.6, seat: 3, sender: 0xB0B, name: "BOB".into(), text: "STAND BY".into(), seq: 9 };
         assert_eq!(log_text(&l), "13:45:07:87 BOB: STAND BY");
         let path = std::env::temp_dir().join(format!("wbs-anc-chat-test-{}.jsonl", std::process::id()));
         let _ = std::fs::remove_file(&path);
@@ -928,6 +1218,7 @@ mod tests {
         let rows: Vec<Value> = t.lines().map(|x| serde_json::from_str(x).unwrap()).collect();
         assert_eq!(rows.len(), 2);
         assert_eq!((rows[0]["name"].as_str(), rows[0]["text"].as_str(), rows[0]["seat"].as_u64()), (Some("BOB"), Some("STAND BY"), Some(3)));
+        assert_eq!((rows[0]["sender"].as_str(), rows[0]["at"].as_f64(), rows[0]["heard"].as_f64()), (Some("00000B0B"), Some(1.5), Some(1.6)), "who and when");
         assert_eq!(rows[1]["text"], "GO");
     }
 
@@ -965,7 +1256,7 @@ mod tests {
     #[test]
     fn a_grain_is_the_payload_from_its_length_field() {
         let mut r = Room::new("ME".into());
-        r.say("ROLL VT", "TC".into());
+        r.say("ROLL VT");
         let pkts = r.frame(false);
         let g = grain_of(&pkts);
         let full = st2110_40::payload(0, 0, &pkts);
@@ -993,7 +1284,7 @@ mod tests {
         // My first line goes to my MXL flow.
         let pkts = {
             let mut r = lock(&room);
-            r.say("HELLO ROOM", "TC".into());
+            r.say("HELLO ROOM");
             r.frame(false)
         };
         mxl_write_in(&room, &sdk, 0, &pkts);
@@ -1015,7 +1306,7 @@ mod tests {
         let pkts = {
             let mut r = lock(&room);
             r.outbox.clear();
-            r.say("STAND BY", "TC".into());
+            r.say("STAND BY");
             r.frame(false)
         };
         mxl_write_in(&room, &sdk, 0, &pkts);
@@ -1046,7 +1337,7 @@ mod tests {
         mxl_scan_in(&room, &sdk);
         let pkts = {
             let mut r = lock(&room);
-            r.say("HI", "TC".into());
+            r.say("HI");
             r.frame(false)
         };
         mxl_write_in(&room, &sdk, 0, &pkts);
@@ -1077,7 +1368,7 @@ mod tests {
         let port = 40_000 + (std::process::id() % 20_000) as u16;
         let rx_sock = rx::in_socket(Ipv4Addr::LOCALHOST, port).unwrap();
         let mut r = Room::new("ME".into());
-        r.say("TAKE TWO", "TC".into());
+        r.say("TAKE TWO");
         let mut p = st2110_40::rtp_header(true, PT, 1, 0, 1).to_vec();
         p.extend_from_slice(&st2110_40::payload(0, 0, &r.frame(true)));
         let tx = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -1088,9 +1379,11 @@ mod tests {
         let mut heard = Vec::new();
         for _ in 0..2 {
             let (n, _) = rx_sock.recv_from(&mut buf).unwrap();
-            heard.extend(take(&buf[..n], &mut seat, 0, 1.0, "TC"));
+            heard.extend(take(&buf[..n], &mut seat, 0, 1.0));
         }
         assert_eq!(heard.len(), 1, "the repeat is dropped");
         assert_eq!((heard[0].name.as_str(), heard[0].text.as_str(), heard[0].seat), ("ME", "TAKE TWO", 1));
+        assert_eq!((heard[0].sender, heard[0].seq), (r.sender, r.seq), "the sender and the sequence came as fields");
+        assert!((heard[0].at - wbs_common::now_f64()).abs() < 5.0, "stamped when it was said");
     }
 }
