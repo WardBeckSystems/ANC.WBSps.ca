@@ -12,7 +12,8 @@ The command uses [test/module-test.json](test/module-test.json). It checks these
 
 | Check | What it checks |
 |---|---|
-| `cargo test -p wbs-anc` | The RFC 8331 round trip. A flipped bit is found. The RTP header round trip. Drop-frame timecode. The CDP round trip and a caption row. The TC100 LTC word as ATC. The SDP rate and group. A generator frame that the receiver reads back. Each ART frame is two rows of 608-safe characters. Only a sender on (`gen.enable`, `chat.enable`, a chat line) is a start. The devices list (ADG-40, ADR-40, ADC-40). The chat line round trip with UTF-8, and the 255-byte cap on a character. Repeats and presence packets are not new lines. A line repeats ten times, then presence. A seat survives the save and the load. The log line and the transcript file. A line sent on loopback is heard once on a seat. |
+| `cargo test -p wbs-anc` | The RFC 8331 round trip. A flipped bit is found. The RTP header round trip. Drop-frame timecode. The CDP round trip and a caption row. The TC100 LTC word as ATC. The SDP rate and group. A generator frame that the receiver reads back. Each ART frame is two rows of 608-safe characters. Only a sender on (`gen.enable`, `chat.enable`, a chat line) is a start. The devices list (ADG-40, ADR-40, ADC-40). The chat line round trip with UTF-8, and the 255-byte cap on a character. Repeats and presence packets are not new lines. A line repeats ten times, then presence. A seat survives the save and the load. The log line and the transcript file. A line sent on loopback is heard once on a seat. An MXL grain is the RFC 8331 payload from its Length field (a 4096-byte grain reads the same, and a 50 / 01 packet in it is no chat line). Through an in-memory MXL SDK: my line goes to my flow with its label, a seat on that flow starts at the head, hears a line once (not its repeat), a network seat's frames go to its own flow, an MXL seat is not written again, and MXL off writes nothing. Without libmxl nothing is written and `mxl_on` is false. An MXL seat and the MXL setting survive the save and the load, and an old anc.json turns MXL on. |
+| `WBS_MXL_SO=$PWD/MXL-SDK/build/Linux-Clang-Release/lib/libmxl.so cargo test -p wbs-mxl-sdk` (in the Tap) | Through libmxl itself: an ANC grain written into a `video/smpte291` data flow (its flow_def, its fixed id, the flow listed) is read back, cut to its Length, after the head only. It skips when libmxl does not load. |
 | The XTM, headless, on MOIP → ANC | 3 modules (ADG-40, ADR-40, ADC-40): one `.anc-gen`, one `.anc-rx`, one `.anc-chat` with six `.anc-seat` rows |
 | `GET /api/anc` (only when the Tap answers) | The keys `gen`, `rx`, `chat`, `sources` |
 
@@ -33,5 +34,9 @@ The command uses [test/module-test.json](test/module-test.json). It checks these
    the log has the same lines.
 9. On a second Tap, pick the first Tap's room (its SAP name ends in CHAT) on a seat. Say a line on each Tap. Make sure
    that each hears the other's line once.
+10. With libmxl loaded, make sure that MXL is lit on the ADC-40. Click row 3 and pick `MXL ADC-40 <my name>`. Say a
+    line. Make sure that row 3 shows it once, and that the MXL Explorer (or the SDK's `mxl-data-probe`) lists the flow
+    in `domain-wbs-anc` as `video/smpte291` with a 50 / 02 ANC element.
+11. Push MXL off. Say a line. Make sure that row 3 stays quiet and the network seats still hear it.
 
 Last test by hand: not recorded.

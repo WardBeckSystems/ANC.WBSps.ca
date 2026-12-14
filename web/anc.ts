@@ -3,7 +3,8 @@
  * The state of the ANC face: the poll of GET /api/anc and the POSTs. The Ward-Beck Audio Tap runs the ADG-40 generator
  * and the ADR-40 receiver of SMPTE ST 2110-40 ancillary data (this repo's rust/, /api/anc).
  *
- * The Tap also runs the ADC-40 ANC chat room (me and five talkers, each line an ST 2110-40 ANC packet, 50 / 02).
+ * The Tap also runs the ADC-40 ANC chat room (me and five talkers, each line an ST 2110-40 ANC packet, 50 / 02, and
+ * each talker's lines also written as an MXL data flow).
  *
  * Why a separate file: the state and the network are one job, apart from the HTML of the face. Used by index.ts.
  * The poll runs twice a second, only while the rack shows ("lazy off screen").
@@ -33,18 +34,26 @@ export interface AncRx {
 export interface ChatSeat {
   src: string; src_name: string; name: string; talker: string; shown: string; group: string; port: number;
   packets: number; lines: number; age_s: number; line_age_s: number; last_line: string; error: string;
+  /** '' = empty, 'net' = an ST 2110-40 stream, 'mxl' = an MXL data flow on this machine. */
+  kind: '' | 'net' | 'mxl';
+  /** The MXL flow that the seat's lines are written to (net), or that it reads (mxl). */
+  mxl_flow: string;
 }
 /** One line of the chat transcript (seat 0 = me). Why: the face's transcript lists them. */
 export interface ChatLine { at: number; tc: string; seat: number; name: string; text: string; seq: number }
 /** The chat room's part of GET /api/anc. Why: the face draws the ADC-40 from it. */
 export interface AncChat {
   enable: boolean; name: string; line: string; group: string; port: number; dest: string; sent: number; error: string;
-  rate: string; refused: string | null; mxl: boolean; transcript: string; seats: ChatSeat[]; lines: ChatLine[];
+  rate: string; refused: string | null; transcript: string; seats: ChatSeat[]; lines: ChatLine[];
+  /** MXL: the setting, it writes (the setting and libmxl loaded), libmxl loaded, my flow, grains written, the error. */
+  mxl: boolean; mxl_on: boolean; mxl_loaded: boolean; mxl_flow: string; mxl_grains: number; mxl_error: string;
+  /** The MXL data flows on this machine, for the seat menu (key "mxl:<flow id>"). */
+  mxl_sources: AncSource[];
 }
-/** A change of one seat: a Discovery key, '@own' (this Tap) or '' (empty), a label, or a group and port. */
+/** A change of one seat: a Discovery key, '@own' (this Tap), 'mxl:<flow id>' or '' (empty), a label, or a group and port. */
 export interface ChatSeatChange { src?: string; name?: string; group?: string; port?: number }
 /** The `chat` object of POST /api/anc. Why: the face, a script and the tests send it. */
-export interface ChatChange { enable?: boolean; name?: string; line?: string; clear?: boolean; seats?: (ChatSeatChange | null)[] }
+export interface ChatChange { enable?: boolean; name?: string; mxl?: boolean; line?: string; clear?: boolean; seats?: (ChatSeatChange | null)[] }
 
 /** An ST 2110-40 stream that Discovery heard. Why: the SOURCE list shows them. */
 export interface AncSource { key: string; name: string; protocol: string }
@@ -54,13 +63,13 @@ export interface Anc { gen: AncGen; rx: AncRx; chat: AncChat; sources: AncSource
 /** The talkers' seats beside mine. Why: the room has me and five talkers. */
 export const SEATS = 5;
 /** Gives an empty seat. Why: fresh() and a seat that the Tap does not give. */
-const emptySeat = (): ChatSeat => ({ src: '', src_name: '', name: '', talker: '', shown: '', group: '', port: 5040, packets: 0, lines: 0, age_s: -1, line_age_s: -1, last_line: '', error: '' });
+const emptySeat = (): ChatSeat => ({ src: '', src_name: '', name: '', talker: '', shown: '', group: '', port: 5040, packets: 0, lines: 0, age_s: -1, line_age_s: -1, last_line: '', error: '', kind: '', mxl_flow: '' });
 
 /** Gives an empty reply (all off, no Tap). Why: the face draws this before the first poll and when the Tap is gone. */
 export const fresh = (): Anc => ({
   gen: { enable: false, name: '', caption: '', song: '', text: '', art: false, meters: false, art_names: '', cap_now: '', meta_now: '', rate: 'TC100 UTC', tc: true, cc: true, meta: true, group: '', port: 5040, frames: 0, timecode: '', error: '', dest: '' },
   rx: { enable: false, src: '', src_name: '', group: '', port: 5040, fps: 100, packets: 0, anc: 0, pps: 0, seq_gaps: 0, parity_errors: 0, checksum_errors: 0, truncated: 0, not_anc: 0, cdp_bad: 0, from: '', pt: 0, age_s: -1, timecode: '', caption: '', text: '', error: '', dids: [] },
-  chat: { enable: false, name: '', line: '', group: '', port: 5040, dest: '', sent: 0, error: '', rate: 'TC100 UTC', refused: null, mxl: false, transcript: '', seats: Array.from({ length: SEATS }, emptySeat), lines: [] },
+  chat: { enable: false, name: '', line: '', group: '', port: 5040, dest: '', sent: 0, error: '', rate: 'TC100 UTC', refused: null, mxl: true, mxl_on: false, mxl_loaded: false, mxl_flow: '', mxl_grains: 0, mxl_error: '', mxl_sources: [], transcript: '', seats: Array.from({ length: SEATS }, emptySeat), lines: [] },
   sources: [],
 });
 
@@ -116,6 +125,7 @@ class AncState {
     if (change.rx) Object.assign(this.a.rx, change.rx);
     if (change.chat?.enable !== undefined) this.a.chat.enable = change.chat.enable;
     if (change.chat?.name) this.a.chat.name = change.chat.name;
+    if (change.chat?.mxl !== undefined) this.a.chat.mxl = change.chat.mxl;
     if (change.chat?.line) { this.a.chat.line = change.chat.line; this.a.chat.enable = true; }
     this.shape = '';
     this.emit();

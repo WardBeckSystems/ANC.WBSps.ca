@@ -69,6 +69,7 @@ pub fn params() -> Vec<wbs_plugin::params::Param> {
         Param::boolean(M, "anc/chat/enable", "ADC-40 · CHAT ON").read(A, "/chat/enable").write(A, r#"{"chat": {"enable": $v}}"#).on_air(),
         Param::text(M, "anc/chat/name", "ADC-40 · MY NAME").read(A, "/chat/name").write(A, r#"{"chat": {"name": $v}}"#),
         Param::text(M, "anc/chat/line", "ADC-40 · SAY (a chat line)").read(A, "/chat/line").write(A, r#"{"chat": {"line": $v}}"#).on_air(),
+        Param::boolean(M, "anc/chat/mxl", "ADC-40 · MXL (each talker's lines as an MXL data flow)").read(A, "/chat/mxl").write(A, r#"{"chat": {"mxl": $v}}"#),
     ]
 }
 

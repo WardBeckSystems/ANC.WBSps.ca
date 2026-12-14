@@ -25,10 +25,13 @@
  *
  * ADC-40, the ANC chat room (ANC.WBSps.ca#1): me and five talkers.
  * - CHAT: the room on (lit: it sends my presence and listens on the seats). Saying a line turns it on.
+ * - MXL: each talker's lines also written as an MXL data flow (video/smpte291): mine and each network seat's. Its
+ *   lamp is green while it writes, and dark when libmxl is not loaded (the room then works over the network alone).
  * - Row 1 (me): my name on yellow, my last line. A click on the line opens the dot keyboard to type a line; ENTER
  *   says it. A click on the name opens the keyboard to rename me.
  * - Rows 2-6 (the talkers): each talker's name on yellow, a lamp (lit when a line came in the last few seconds) and
- *   the last line. A click picks the seat's source: an ST 2110-40 stream that Discovery heard, this Tap, or none.
+ *   the last line. A click picks the seat's source: an ST 2110-40 stream that Discovery heard, this Tap, an MXL
+ *   data flow on this machine, or none.
  * - Under the rows: the transcript, the last lines with their TC100 timecode. The Tap logs every line.
  */
 
@@ -150,23 +153,28 @@ function chatHtml(): string {
   const idle = on ? '' : ' ir-idle';
   const live = on && c.enable && !c.error && !c.refused;
   const meLit = live && c.lines.some((l) => l.seat === 0 && Date.now() / 1000 - l.at < LIT_S);
-  const seatTitle = (s: ChatSeat, i: number) => !s.group ? `Seat ${i + 2}: empty, click to pick a talker`
-    : `${s.shown || s.src_name || s.group} (${s.group}:${s.port}), ${s.lines} lines${s.error ? `, ${s.error}` : ''}: click to pick another talker`;
+  const where = (s: ChatSeat) => s.kind === 'mxl' ? `MXL ${s.mxl_flow || s.src.slice(4)}` : `${s.group}:${s.port}${s.mxl_flow ? `, written to MXL ${s.mxl_flow}` : ''}`;
+  const seatTitle = (s: ChatSeat, i: number) => !s.kind ? `Seat ${i + 2}: empty, click to pick a talker`
+    : `${s.shown || s.src_name || s.group} (${where(s)}), ${s.lines} lines${s.error ? `, ${s.error}` : ''}: click to pick another talker`;
   const rows = [
     seatRow(0, on ? c.name : 'NO TAP', c.line, meLit, live, `Me, ${c.name}: sending to ${c.dest || 'the room'}`),
-    ...c.seats.map((s, i) => seatRow(i + 1, s.group ? s.shown || 'TALKER' : '', s.last_line, c.enable && s.line_age_s >= 0 && s.line_age_s < LIT_S, live, seatTitle(s, i))),
+    ...c.seats.map((s, i) => seatRow(i + 1, s.kind ? s.shown || 'TALKER' : '', s.last_line, c.enable && s.line_age_s >= 0 && s.line_age_s < LIT_S, live, seatTitle(s, i))),
   ].join('');
   const log = c.lines.slice(-LOG_ROWS).map((l) => {
     const who = (l.name || '?').slice(0, NAME_COLS);
     return `<div class="anc-log-row" title="${esc(`${l.tc} ${l.name}: ${l.text}`)}">${dotName(`${who}:${l.text}`, NAME_COLS + LINE_COLS, '', l.seat === 0 ? 'green' : 'red')}</div>`;
   }).join('');
   const why = c.refused ? c.refused : c.error;
+  const mxlTitle = !c.mxl_loaded ? `MXL: no libmxl in this Tap${c.mxl_error ? ` (${c.mxl_error})` : ''}, the room works over the network alone`
+    : c.mxl_error ? `MXL: ${c.mxl_error}` : c.mxl_on ? `Writing each talker's lines as MXL data flows${c.mxl_flow ? `, mine ${c.mxl_flow}` : ''}, ${c.mxl_grains} grains: press to stop` : 'Write each talker\'s lines as MXL data flows (video/smpte291)';
   return `<section class="wbs-mod ir-mod anc-mod anc-chat" data-rack-units="3" style="--rack-units:3" aria-label="ADC-40 ANC chat room">
     <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span>ADC-40</span></div>
     <div class="wbs-mod-does">ANC CHAT</div>
     <div class="wbs-mod-grp${idle}">
       <div class="anc-row"><i class="anc-lamp${live ? ' lit' : why ? ' bad' : ''}" title="${esc(why || (live ? `in the room: ${c.sent} packets sent to ${c.dest}` : 'out of the room'))}"></i>
         ${key(c.enable, 'data-anc-chat="enable"', 'CHAT', c.enable ? 'In the room: press to leave' : 'Join the room: send my presence and listen to the five seats')}</div>
+      <div class="anc-row"><i class="anc-lamp${c.mxl_on && c.enable && !c.mxl_error ? ' lit' : c.mxl && c.mxl_error ? ' bad' : ''}" title="${esc(mxlTitle)}"></i>
+        ${key(c.mxl_on, 'data-anc-chat="mxl"', 'MXL', mxlTitle, on && !c.mxl_loaded)}</div>
     </div>
     <div class="wbs-mod-grp anc-seats${idle}" data-title="ROOM">${rows}</div>
     <div class="wbs-mod-grp anc-log${idle}" data-title="TRANSCRIPT">${log || dotName('NO LINES', NAME_COLS + LINE_COLS, '', 'red')}</div>
@@ -217,6 +225,7 @@ export class AncView {
     if (t.closest('[data-anc-rx="enable"]')) { anc.set({ rx: { enable: !anc.a.rx.enable } }); return; }
     if (t.closest('[data-anc-clear]')) { anc.set({ rx: { clear: true } }); return; }
     if (t.closest('[data-anc-chat="enable"]')) { anc.set({ chat: { enable: !anc.a.chat.enable } }); return; }
+    if (t.closest('[data-anc-chat="mxl"]')) { anc.set({ chat: { mxl: !anc.a.chat.mxl } }); return; }
     const me = t.closest<HTMLElement>('[data-anc-me]')?.dataset.ancMe;
     if (me === 'line') {
       openDotKeyboard({ title: 'SAY', value: '', max: LINE_MAX, done: (line) => say(line) });
@@ -236,6 +245,7 @@ export class AncView {
         { value: '', label: 'NONE', title: 'An empty seat' },
         { value: OWN, label: 'THIS TAP', title: 'This Tap\'s own room: a test on one box' },
         ...anc.a.sources.map((x) => ({ value: x.key, label: x.name, title: `${x.protocol} · ${x.key}` })),
+        ...(anc.a.chat.mxl_sources ?? []).map((x) => ({ value: x.key, label: `MXL ${x.name}`, title: `An MXL data flow on this machine · ${x.key.slice(4)}` })),
       ];
       openDotMenu(seat, choices, s?.src ?? '', (v) => setSeat(i, { src: v }), undefined, `ADC-40 seat ${i + 2}`);
       return;
@@ -303,15 +313,16 @@ export class AncView {
     const gdoes = 'SMPTE ST 2110-40 ancillary data out: TC100 UTC timecode (the TCG\'s), CEA-608 captions, metadata (typed, else the song), moving ASCII art';
     const rdoes = 'SMPTE ST 2110-40 ancillary data in: what each DID / SDID carries, and its errors';
     const c = anc.a.chat;
-    const cm = 'ADC-40 ANC chat room', cdoes = 'Me and five talkers: each line an ST 2110-40 ANC packet (DID 50 / SDID 02), every line logged';
+    const cm = 'ADC-40 ANC chat room', cdoes = 'Me and five talkers: each line an ST 2110-40 ANC packet (DID 50 / SDID 02), and an MXL data flow grain (video/smpte291), every line logged';
     if (h.dataset?.ancChat === 'enable') return { module: cm, does: cdoes, control: 'CHAT', value: String(c.enable), range: 'true | false', method: 'POST', path: '/api/anc', body: { chat: { enable: !c.enable } }, read: '/api/anc → .chat.enable' };
+    if (h.dataset?.ancChat === 'mxl') return { module: cm, does: cdoes, control: 'MXL', value: String(c.mxl), range: 'true | false', method: 'POST', path: '/api/anc', body: { chat: { mxl: !c.mxl } }, read: '/api/anc → .chat.mxl_on' };
     if (h.dataset?.ancMe === 'line') return { module: cm, does: cdoes, control: 'SAY', value: c.line, range: 'UTF-8, up to 255 bytes with my name', method: 'POST', path: '/api/anc', body: { chat: { line: '<text>' } }, read: '/api/anc → .chat.lines' };
     if (h.dataset?.ancMe === 'name') return { module: cm, does: cdoes, control: 'MY NAME', value: c.name, range: 'up to 32 bytes', method: 'POST', path: '/api/anc', body: { chat: { name: c.name } }, read: '/api/anc → .chat.name' };
     if (h.dataset?.ancSeat !== undefined) {
       const i = +h.dataset.ancSeat;
       const seats: unknown[] = Array.from({ length: 5 }, () => null);
       seats[i] = { src: c.seats[i]?.src || '<key>' };
-      return { module: cm, does: cdoes, control: `SEAT ${i + 2}`, value: c.seats[i]?.src || c.seats[i]?.group || '', range: "a Discovery key (.sources), '@own', '' (empty), or group + port", method: 'POST', path: '/api/anc', body: { chat: { seats } }, read: `/api/anc → .chat.seats[${i}]` };
+      return { module: cm, does: cdoes, control: `SEAT ${i + 2}`, value: c.seats[i]?.src || c.seats[i]?.group || '', range: "a Discovery key (.sources), '@own', 'mxl:<flow id>' (.chat.mxl_sources), '' (empty), or group + port", method: 'POST', path: '/api/anc', body: { chat: { seats } }, read: `/api/anc → .chat.seats[${i}]` };
     }
     const gk = h.dataset?.ancGen;
     if (gk) return { module: gen, does: gdoes, control: gk.toUpperCase(), value: String(g[gk as 'enable']), range: 'true | false', method: 'POST', path: '/api/anc', body: { gen: { [gk]: !g[gk as 'enable'] } }, read: `/api/anc → .gen.${gk}` };

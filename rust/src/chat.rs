@@ -3,8 +3,8 @@
 //! line is logged.
 //!
 //! Why: ANC.WBSps.ca#1 asks for a chat room over ANC: me plus 5 talkers, the lines sent as ANC metadata, every line
-//! logged. This file is the first slice: the room over the network. Writing the lines as MXL data flows is a later
-//! slice (the WBS MXL writer handles audio only; only the SDK's GrainWriter can write a data flow).
+//! logged, and the ANC written as MXL flows ("so in this case there would be ANC being written and created as MXL
+//! flows"). Slice 1 was the room over the network; slice 2 adds the MXL flows.
 //!
 //! A chat line is one ANC packet, DID 0x50 / SDID 0x02 (st2110_40::CHAT_SDID; the ADG-40's metadata is 50 / 01). Its
 //! UDW is the line's sequence (u16), the length of the talker's name (u8), the name, and the UTF-8 text: max. 255
@@ -17,7 +17,17 @@
 //! (owner "anc-chat"). The send obeys the install profile (profile::refuse_transmit), as the ADG-40 does.
 //!
 //! Each seat listens to one talker: an ST 2110-40 stream that Discovery heard (its SDP gives the group and port),
-//! this Tap's own room ("@own", a test on one box), or a group and port. Each seat has its own socket.
+//! this Tap's own room ("@own", a test on one box), a group and port, or an MXL data flow on this machine
+//! ("mxl:<flow id>"). Each network seat has its own socket; an MXL seat reads its flow's new grains each 100 ms.
+//!
+//! MXL (when `mxl` is on, the default): each talker's chat ANC is also written as an MXL data flow
+//! (urn:x-nmos:format:data, video/smpte291, 100 grains a second, in domain-wbs-anc), one flow for me and one for each
+//! network seat: six flows for the full room. A grain is the frame's RFC 8331 payload from its Length field on (the
+//! 50 / 02 packets only). The flows' ids are fixed (made from the host and the seat), so a reader finds them again
+//! after a restart. A seat that reads an MXL flow is not written again. The writes and reads go through
+//! services::mxl_sdk() (apps/mxl-sdk, the SDK's GrainWriter and GrainReader), so this crate does not depend on it.
+//! Without libmxl the room works over the network alone and the face shows MXL off. MXL is local shared memory, not
+//! a network transmitter: the install profile's refuse_transmit stops the network send only.
 //!
 //! Each new line (mine and each talker's) goes once into the Tap's log ("anc-chat", "<TC100> NAME: text") and into
 //! anc-chat.jsonl beside the log: the whole transcript, with no five-minute cap. The room keeps the last 200 lines
@@ -60,6 +70,38 @@ const MAX_UDW: usize = 255;
 const SEEN: usize = 64;
 /// The seat source that is this Tap's own room. Why: a test of the room on one box.
 pub(crate) const OWN: &str = "@own";
+/// The start of a seat source that is an MXL data flow ("mxl:<flow id>"). Why: a seat can listen to an MXL flow.
+pub(crate) const MXL: &str = "mxl:";
+/// The time between two looks for the MXL data flows on this machine. Why: the seat menu lists them.
+const MXL_SCAN: Duration = Duration::from_secs(2);
+
+/// Gives the key of one of the room's MXL flows: "adc40:<host>:me" or "adc40:<host>:seat-<n>" (n = 2 … 6).
+/// Why: the SDK makes the flow id from it, the same after each restart.
+fn mxl_key(seat: usize) -> String {
+    let who = if seat == 0 { "me".to_string() } else { format!("seat-{}", seat + 1) };
+    format!("adc40:{}:{who}", wbs_net::host_v4())
+}
+
+/// Gives the MXL grain of these ANC packets: their RFC 8331 payload from the Length field on (the SDK does not
+/// store the RTP header and the extended sequence number). Why: each frame that the room sends or hears.
+pub(crate) fn grain_of(pkts: &[AncPacket]) -> Vec<u8> {
+    st2110_40::payload(0, 0, pkts)[2..].to_vec()
+}
+
+/// Gives the chat packets (50 / 02, good checksum) of an RFC 8331 payload. Why: the RTP and MXL readers share it.
+fn chat_packets(payload: &[u8]) -> Vec<AncPacket> {
+    st2110_40::parse_payload(payload)
+        .map(|p| p.packets.into_iter().filter(|d| d.checksum_ok && d.pkt.did == TEXT_DID && d.pkt.sdid == CHAT_SDID).map(|d| d.pkt).collect())
+        .unwrap_or_default()
+}
+
+/// Gives the chat packets of one MXL grain (the payload from its Length field on). Why: an MXL seat reads them.
+pub(crate) fn grain_packets(grain: &[u8]) -> Vec<AncPacket> {
+    let mut p = Vec::with_capacity(grain.len() + 2);
+    p.extend_from_slice(&[0, 0]);
+    p.extend_from_slice(grain);
+    chat_packets(&p)
+}
 
 /// Gives 239.40.<host octet 4>.2: the room's group, beside the ADG-40's .1. Why: the two streams must not mix.
 pub fn chat_group() -> Ipv4Addr {
@@ -150,10 +192,14 @@ pub(crate) struct Seat {
     pub(crate) src_name: String,
     /// The user's label for the seat ("" = the talker's own name).
     pub(crate) name: String,
-    /// "" = an empty seat.
+    /// "" = an empty seat (or an MXL seat: src "mxl:<flow id>").
     pub(crate) group: String,
     pub(crate) port: u16,
     // What came.
+    /// The MXL flow that this seat's lines are written to (a network seat), or that it reads (an MXL seat).
+    mxl_flow: String,
+    /// The last grain index that an MXL seat read (0: not read yet).
+    mxl_last: u64,
     talker: String,
     packets: u64,
     lines: u64,
@@ -168,6 +214,14 @@ impl Seat {
     /// Sets the counts and readings to zero and keeps the settings. Why: a new source starts the seat again.
     fn clear(&mut self) {
         *self = Seat { src: std::mem::take(&mut self.src), src_name: std::mem::take(&mut self.src_name), name: std::mem::take(&mut self.name), group: std::mem::take(&mut self.group), port: self.port, ..Default::default() };
+    }
+    /// Gives the MXL flow id of an MXL seat. Why: the chat loop reads it, and the network loop leaves it out.
+    fn mxl_id(&self) -> Option<&str> {
+        self.src.strip_prefix(MXL).filter(|id| !id.is_empty())
+    }
+    /// Tells if the seat listens to someone (a group, or an MXL flow). Why: an empty seat reads nothing.
+    fn taken(&self) -> bool {
+        !self.group.is_empty() || self.mxl_id().is_some()
     }
     /// Gives the name that the face shows: the label, else the talker's name, else the source. Why: the log too.
     fn shown(&self) -> String {
@@ -189,6 +243,16 @@ pub(crate) struct Room {
     said: String,
     sent: u64,
     error: String,
+    /// Write each talker's lines as MXL data flows (a setting, on by default).
+    pub(crate) mxl: bool,
+    /// libmxl is loaded (the last look). Why: no write is tried without it.
+    mxl_loaded: bool,
+    /// My MXL flow id (after the first write), the grains written, the last MXL error.
+    mxl_flow: String,
+    mxl_grains: u64,
+    mxl_error: String,
+    /// The MXL data flows on this machine (the last look): [{id, label, domain}].
+    mxl_sources: Vec<Value>,
 }
 
 impl Room {
@@ -205,6 +269,12 @@ impl Room {
             said: String::new(),
             sent: 0,
             error: String::new(),
+            mxl: true,
+            mxl_loaded: false,
+            mxl_flow: String::new(),
+            mxl_grains: 0,
+            mxl_error: String::new(),
+            mxl_sources: Vec::new(),
         }
     }
 
@@ -278,16 +348,20 @@ fn hear(seat: &mut Seat, idx: usize, m: Msg, now: f64, tc: &str) -> Option<Line>
 
 /// Reads one datagram on a seat: the RTP header, each ANC packet, each 50 / 02 chat line. Gives the new lines.
 ///
-/// Why: the chat thread and the tests give each datagram to this one reader.
+/// Why: the tests read a datagram as the chat thread does (rtp_packets, then hear_all).
+#[cfg(test)]
 fn take(b: &[u8], seat: &mut Seat, idx: usize, now: f64, tc: &str) -> Vec<Line> {
-    let Some((_, _, _, _, _, body)) = st2110_40::parse_rtp(b) else { return Vec::new() };
-    let Some(p) = st2110_40::parse_payload(body) else { return Vec::new() };
-    p.packets
-        .into_iter()
-        .filter(|d| d.checksum_ok && d.pkt.did == TEXT_DID && d.pkt.sdid == CHAT_SDID)
-        .filter_map(|d| decode(&d.pkt.udw))
-        .filter_map(|m| hear(seat, idx, m, now, tc))
-        .collect()
+    hear_all(&rtp_packets(b), seat, idx, now, tc)
+}
+
+/// Gives the chat packets of one RTP datagram. Why: a network seat reads them, and writes them to its MXL flow.
+fn rtp_packets(b: &[u8]) -> Vec<AncPacket> {
+    st2110_40::parse_rtp(b).map(|(_, _, _, _, _, body)| chat_packets(body)).unwrap_or_default()
+}
+
+/// Takes chat packets on a seat and gives the new lines. Why: the network and the MXL seats share it.
+fn hear_all(pkts: &[AncPacket], seat: &mut Seat, idx: usize, now: f64, tc: &str) -> Vec<Line> {
+    pkts.iter().filter_map(|p| decode(&p.udw)).filter_map(|m| hear(seat, idx, m, now, tc)).collect()
 }
 
 /// Gives the TC100 UTC timecode now, as the TCG labels it. Why: each line of the log starts with it.
@@ -317,10 +391,22 @@ fn record(l: &Line) {
     }
 }
 
-/// Sets one seat from a POST object: src (a Discovery key, OWN, or "" = empty), name, group, port.
+/// Gives the label of an MXL data flow from a list of `data_flows`, else "MXL <first 8 of the id>".
+/// Why: a seat on an MXL flow shows its label.
+fn mxl_label(sources: &[Value], id: &str) -> String {
+    sources
+        .iter()
+        .find(|f| f["id"].as_str() == Some(id))
+        .and_then(|f| f["label"].as_str())
+        .map(String::from)
+        .unwrap_or_else(|| format!("MXL {}", &id[..id.len().min(8)]))
+}
+
+/// Sets one seat from a POST object: src (a Discovery key, OWN, "mxl:<flow id>", or "" = empty), name, group, port.
+/// `sources` are the MXL data flows of the last look.
 ///
 /// Why: the face picks a seat's source, and a script can give a group and port.
-fn seat_post(s: &mut Seat, o: &Map<String, Value>) -> Result<bool, String> {
+fn seat_post(s: &mut Seat, o: &Map<String, Value>, sources: &[Value]) -> Result<bool, String> {
     let mut rejoin = false;
     if let Some(v) = o.get("name").and_then(Value::as_str) {
         s.name = cut(v.trim(), MAX_NAME).to_string();
@@ -329,6 +415,12 @@ fn seat_post(s: &mut Seat, o: &Map<String, Value>) -> Result<bool, String> {
         if src.is_empty() {
             s.src.clear();
             s.src_name.clear();
+            s.group.clear();
+        } else if let Some(id) = src.strip_prefix(MXL).filter(|id| !id.is_empty()) {
+            // An MXL data flow on this machine: its label from the last look, else the id.
+            let label = mxl_label(sources, id);
+            s.src = src.to_string();
+            s.src_name = label;
             s.group.clear();
         } else if src == OWN {
             s.src = OWN.into();
@@ -367,8 +459,8 @@ fn seat_post(s: &mut Seat, o: &Map<String, Value>) -> Result<bool, String> {
     Ok(rejoin)
 }
 
-/// Applies the `chat` object of POST /api/anc: {enable, name, seats: [{src, name, group, port} | null, …], line,
-/// clear}. A line turns the room on. Why: the face, the parameters and the scripts change the room through it.
+/// Applies the `chat` object of POST /api/anc: {enable, name, mxl, seats: [{src, name, group, port} | null, …],
+/// line, clear}. A line turns the room on. Why: the face, the parameters and the scripts change the room through it.
 pub(crate) fn chat_post(o: &Map<String, Value>) -> Result<(), String> {
     let said = {
         let mut r = lock(room());
@@ -383,9 +475,10 @@ pub(crate) fn chat_post(o: &Map<String, Value>) -> Result<(), String> {
                 return Err(format!("{SEATS} seats at most"));
             }
             let mut rejoin = false;
+            let sources = r.mxl_sources.clone();
             for (i, s) in seats.iter().enumerate() {
                 if let Some(s) = s.as_object() {
-                    rejoin |= seat_post(&mut r.seats[i], s)?;
+                    rejoin |= seat_post(&mut r.seats[i], s, &sources)?;
                 }
             }
             if rejoin {
@@ -398,6 +491,10 @@ pub(crate) fn chat_post(o: &Map<String, Value>) -> Result<(), String> {
                 r.outbox.clear();
             }
             SEAT_GEN.fetch_add(1, Ordering::Relaxed);
+        }
+        if let Some(v) = o.get("mxl").and_then(Value::as_bool) {
+            r.mxl = v;
+            r.mxl_error.clear();
         }
         if o.get("clear").and_then(Value::as_bool) == Some(true) {
             r.lines.clear();
@@ -431,7 +528,107 @@ fn seat_socket(group: Ipv4Addr, port: u16) -> std::io::Result<UdpSocket> {
     Ok(s)
 }
 
-/// Sends the repeating lines and the presence, and reads the seats, while the room is on.
+/// Writes one grain to one of the room's MXL flows (seat 0 = me) when MXL is on and libmxl is loaded, and keeps the
+/// flow id, the count or the error. The write is outside the room's lock (in a Tap of one process per job it is a
+/// call to the mxl-sdk process). Why: each talker's chat ANC is also an MXL flow.
+fn mxl_write(seat: usize, pkts: &[AncPacket]) {
+    mxl_write_in(room(), services::mxl_sdk(), seat, pkts);
+}
+
+/// Writes one grain of `room` through `sdk` (see mxl_write). Why: the test gives its own room and SDK.
+fn mxl_write_in(room: &Mutex<Room>, sdk: &dyn services::MxlSdk, seat: usize, pkts: &[AncPacket]) {
+    let label = {
+        let r = lock(room);
+        if !r.mxl || !r.mxl_loaded || pkts.is_empty() {
+            return;
+        }
+        if seat == 0 {
+            format!("ADC-40 {}", r.name)
+        } else {
+            let st = &r.seats[seat - 1];
+            format!("ADC-40 SEAT {} {}", seat + 1, [st.shown(), st.group.clone()].into_iter().find(|x| !x.is_empty()).unwrap_or_default())
+        }
+    };
+    let res = sdk.data_write(&mxl_key(seat), &label, &grain_of(pkts));
+    let mut r = lock(room);
+    match res {
+        Ok(id) => {
+            r.mxl_grains += 1;
+            r.mxl_error.clear();
+            if seat == 0 {
+                r.mxl_flow = id;
+            } else {
+                r.seats[seat - 1].mxl_flow = id;
+            }
+        }
+        Err(e) => r.mxl_error = e,
+    }
+}
+
+/// Reads the new grains of each MXL seat and takes their chat lines. The first read of a seat starts at the flow's
+/// head (no old lines). The reads are outside the room's lock. Why: a seat can listen to an MXL data flow.
+fn mxl_read_seats() {
+    mxl_read_in(room(), services::mxl_sdk()).iter().for_each(record);
+}
+
+/// Reads the MXL seats of `room` through `sdk` (see mxl_read_seats) and gives the new lines, to be logged.
+/// Why: the test gives its own room and SDK, and logs nothing.
+fn mxl_read_in(room: &Mutex<Room>, sdk: &dyn services::MxlSdk) -> Vec<Line> {
+    let mut all = Vec::new();
+    let want: Vec<(usize, String, u64)> = {
+        let r = lock(room);
+        if !r.mxl_loaded {
+            return all;
+        }
+        r.seats.iter().enumerate().filter_map(|(i, s)| s.mxl_id().map(|id| (i, id.to_string(), s.mxl_last))).collect()
+    };
+    for (i, id, last) in want {
+        let res = sdk.data_read(&id, last);
+        let (now, tc) = (wbs_common::now_f64(), tc_now());
+        let new = {
+            let mut r = lock(room);
+            // The seat may have changed while the read ran.
+            if r.seats[i].mxl_id() != Some(id.as_str()) {
+                continue;
+            }
+            let mut lines = Vec::new();
+            match res {
+                Ok((head, grains)) => {
+                    let seat = &mut r.seats[i];
+                    seat.mxl_last = head;
+                    seat.mxl_flow = id.clone();
+                    seat.error.clear();
+                    for g in grains {
+                        lines.extend(hear_all(&grain_packets(&g), seat, i, now, &tc));
+                    }
+                }
+                Err(e) => r.seats[i].error = e,
+            }
+            for l in &lines {
+                r.keep(l.clone());
+            }
+            lines
+        };
+        all.extend(new);
+    }
+    all
+}
+
+/// Looks again whether libmxl is loaded and which MXL data flows are on this machine. Why: the seat menu and the
+/// writes need them; the call is outside the room's lock.
+fn mxl_scan() {
+    mxl_scan_in(room(), services::mxl_sdk());
+}
+
+/// Looks through `sdk` into `room` (see mxl_scan). Why: the test gives its own room and SDK.
+fn mxl_scan_in(room: &Mutex<Room>, sdk: &dyn services::MxlSdk) {
+    let (loaded, flows) = (sdk.sdk_loaded(), sdk.data_flows());
+    let mut r = lock(room);
+    r.mxl_loaded = loaded;
+    r.mxl_sources = flows;
+}
+
+/// Sends the repeating lines and the presence, reads the seats and writes the MXL flows, while the room is on.
 ///
 /// Why: this thread is the room. It joins the seats again when SEAT_GEN changes.
 pub(crate) fn chat_loop() {
@@ -442,7 +639,13 @@ pub(crate) fn chat_loop() {
     let (mut rtp_seq, ssrc) = (0u16, wbs_sdp::fnv(&format!("adc40-{}", wbs_net::host_v4())));
     let mut last_tick = Instant::now();
     let mut last_presence: Option<Instant> = None;
+    let mut last_scan: Option<Instant> = None;
     loop {
+        // The MXL look runs while the room is off too: the seat menu lists the MXL flows.
+        if last_scan.is_none_or(|t| t.elapsed() >= MXL_SCAN) {
+            last_scan = Some(Instant::now());
+            mxl_scan();
+        }
         if !lock(room()).enable {
             out = None;
             socks.iter_mut().for_each(|s| *s = None);
@@ -466,32 +669,39 @@ pub(crate) fn chat_loop() {
                 }
             }
         }
-        // Read each seat until it is empty.
+        // Read each network seat until it is empty; its chat packets also go to its MXL flow.
         for (i, s) in socks.iter().enumerate() {
             let Some(s) = s else { continue };
             while let Ok((n, _)) = s.recv_from(&mut buf) {
                 let (now, tc) = (wbs_common::now_f64(), tc_now());
+                let pkts = rtp_packets(&buf[..n]);
+                if pkts.is_empty() {
+                    continue;
+                }
                 let new = {
                     let mut r = lock(room());
-                    let lines = take(&buf[..n], &mut r.seats[i], i, now, &tc);
+                    let lines = hear_all(&pkts, &mut r.seats[i], i, now, &tc);
                     for l in &lines {
                         r.keep(l.clone());
                     }
                     lines
                 };
                 new.iter().for_each(record);
+                mxl_write(i + 1, &pkts);
             }
         }
-        // Send each TICK, unless the install profile allows no transmitter.
+        // Each TICK: read the MXL seats, then send my frame to the network (unless the install profile allows no
+        // transmitter) and to my MXL flow.
         if last_tick.elapsed() >= TICK {
             last_tick = Instant::now();
-            if wbs_common::profile::refuse_transmit().is_none() {
-                let presence = last_presence.is_none_or(|t| t.elapsed() >= PRESENCE);
-                let pkts = lock(room()).frame(presence);
-                if !pkts.is_empty() {
-                    if presence {
-                        last_presence = Some(Instant::now());
-                    }
+            mxl_read_seats();
+            let presence = last_presence.is_none_or(|t| t.elapsed() >= PRESENCE);
+            let pkts = lock(room()).frame(presence);
+            if !pkts.is_empty() {
+                if presence {
+                    last_presence = Some(Instant::now());
+                }
+                if wbs_common::profile::refuse_transmit().is_none() {
                     if out.is_none() {
                         out = crate::gen::out_socket().map_err(|e| lock(room()).error = format!("socket: {e}")).ok();
                     }
@@ -511,6 +721,7 @@ pub(crate) fn chat_loop() {
                         }
                     }
                 }
+                mxl_write(0, &pkts);
             }
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -549,20 +760,27 @@ pub(crate) fn announce() {
 
 /// Gives the room's part of GET /api/anc. Why: the face draws the ADC-40 from it.
 pub(crate) fn chat_json() -> Value {
-    let r = lock(room());
+    chat_json_of(&lock(room()))
+}
+
+/// Gives the API part of a room (see chat_json). Why: the tests read their own rooms.
+fn chat_json_of(r: &Room) -> Value {
     let now = wbs_common::now_f64();
     let age = |t: f64| if t > 0.0 { ((now - t) * 10.0).round() / 10.0 } else { -1.0 };
     json!({
         "enable": r.enable, "name": r.name, "line": r.said, "group": chat_group().to_string(), "port": DEFAULT_PORT,
         "dest": format!("{}:{DEFAULT_PORT}", dest()), "sent": r.sent, "error": r.error, "rate": TC_NAME,
         "refused": wbs_common::profile::refuse_transmit(),
-        // MXL: the lines as MXL data flows (a later slice). Off until the SDK writer is reached.
-        "mxl": false,
+        // MXL: `mxl` is the setting; `mxl_on` = it writes (the setting and libmxl loaded).
+        "mxl": r.mxl, "mxl_on": r.mxl && r.mxl_loaded, "mxl_loaded": r.mxl_loaded, "mxl_flow": r.mxl_flow,
+        "mxl_grains": r.mxl_grains, "mxl_error": r.mxl_error,
+        "mxl_sources": r.mxl_sources.iter().map(|f| json!({"key": format!("{MXL}{}", f["id"].as_str().unwrap_or_default()), "name": f["label"], "protocol": "MXL"})).collect::<Vec<_>>(),
         "transcript": transcript_path().display().to_string(),
         "seats": r.seats.iter().map(|s| json!({
             "src": s.src, "src_name": s.src_name, "name": s.name, "talker": s.talker, "shown": s.shown(),
             "group": s.group, "port": s.port, "packets": s.packets, "lines": s.lines,
             "age_s": age(s.last_at), "line_age_s": age(s.line_at), "last_line": s.last_line, "error": s.error,
+            "kind": if s.mxl_id().is_some() { "mxl" } else if s.group.is_empty() { "" } else { "net" }, "mxl_flow": s.mxl_flow,
         })).collect::<Vec<_>>(),
         "lines": r.lines.iter().rev().take(SHOWN).rev().map(Line::json).collect::<Vec<_>>(),
     })
@@ -571,28 +789,30 @@ pub(crate) fn chat_json() -> Value {
 /// Gives the settings that anc.json keeps: on, my name and the seats. Why: store.rs saves them.
 pub(crate) fn save_json(r: &Room) -> Value {
     json!({
-        "enable": r.enable, "name": r.name,
+        "enable": r.enable, "name": r.name, "mxl": r.mxl,
         "seats": r.seats.iter().map(|s| json!({"src": s.src, "src_name": s.src_name, "name": s.name, "group": s.group, "port": s.port})).collect::<Vec<_>>(),
     })
 }
 
 /// Reads the saved settings into a room. A seat keeps its group and port as saved (Discovery may not have heard
-/// the stream yet). A bad group or port leaves the seat empty. Why: store.rs loads them at the start.
+/// the stream yet), or its MXL flow. A bad group or port leaves the seat empty. MXL is on unless saved off. Why: store.rs loads them at the start.
 pub(crate) fn load_json(r: &mut Room, v: &Value) {
     let st = |o: &Value, k: &str| o[k].as_str().unwrap_or_default().to_string();
     if let Some(n) = v["name"].as_str().map(str::trim).filter(|n| !n.is_empty()) {
         r.name = cut(n, MAX_NAME).to_string();
     }
     r.enable = v["enable"].as_bool().unwrap_or(false);
+    r.mxl = v["mxl"].as_bool().unwrap_or(true);
     for (seat, o) in r.seats.iter_mut().zip(v["seats"].as_array().into_iter().flatten()) {
         let group = st(o, "group");
         let port = o["port"].as_u64().and_then(|p| u16::try_from(p).ok()).filter(|p| *p > 0);
-        let ok = group.parse::<Ipv4Addr>().is_ok() && port.is_some();
+        let mxl = st(o, "src").strip_prefix(MXL).is_some_and(|id| !id.is_empty());
+        let ok = mxl || (group.parse::<Ipv4Addr>().is_ok() && port.is_some());
         *seat = Seat {
             src: if ok { st(o, "src") } else { String::new() },
             src_name: if ok { st(o, "src_name") } else { String::new() },
             name: cut(&st(o, "name"), MAX_NAME).to_string(),
-            group: if ok { group } else { String::new() },
+            group: if ok && !mxl { group } else { String::new() },
             port: port.unwrap_or(DEFAULT_PORT),
             ..Default::default()
         };
@@ -600,7 +820,7 @@ pub(crate) fn load_json(r: &mut Room, v: &Value) {
     SEAT_GEN.fetch_add(1, Ordering::Relaxed);
 }
 
-/// Gives the room as a device of the plugin: where it sends and what each seat reads.
+/// Gives the room as a device of the plugin: where it sends, what each seat reads, and the MXL flows it writes.
 ///
 /// Why: lib.rs devices() lists it for GET /api/plugins.
 pub(crate) fn device() -> wbs_plugin::Device {
@@ -611,10 +831,10 @@ pub(crate) fn device() -> wbs_plugin::Device {
         label: "ADC-40".into(),
         kind: "anc-chat".into(),
         on: r.enable,
-        reads: if r.enable { r.seats.iter().filter(|s| !s.group.is_empty()).map(|s| if s.src.is_empty() { format!("{}:{}", s.group, s.port) } else { s.src.clone() }).collect() } else { Vec::new() },
+        reads: if r.enable { r.seats.iter().filter(|s| s.taken()).map(|s| if s.src.is_empty() { format!("{}:{}", s.group, s.port) } else { s.src.clone() }).collect() } else { Vec::new() },
+        writes: std::iter::once(&r.mxl_flow).chain(r.seats.iter().filter(|s| s.mxl_id().is_none()).map(|s| &s.mxl_flow)).filter(|f| !f.is_empty()).cloned().collect(),
         endpoints: vec!["/api/anc#chat".into()],
-        extra: json!({"group": chat_group().to_string(), "port": DEFAULT_PORT, "group_port": gp, "dest": format!("{}:{DEFAULT_PORT}", dest()), "name": r.name, "enabled": r.enable, "sent": r.sent, "error": r.error}),
-        ..Default::default()
+        extra: json!({"group": chat_group().to_string(), "port": DEFAULT_PORT, "group_port": gp, "dest": format!("{}:{DEFAULT_PORT}", dest()), "name": r.name, "enabled": r.enable, "sent": r.sent, "error": r.error, "mxl": r.mxl && r.mxl_loaded, "mxl_flow": r.mxl_flow}),
     }
 }
 
@@ -709,6 +929,146 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!((rows[0]["name"].as_str(), rows[0]["text"].as_str(), rows[0]["seat"].as_u64()), (Some("BOB"), Some("STAND BY"), Some(3)));
         assert_eq!(rows[1]["text"], "GO");
+    }
+
+    /// An MXL SDK in memory: each flow keeps its grains by index. Why: the room's MXL path is tested without libmxl.
+    #[derive(Default)]
+    struct FakeSdk {
+        flows: Mutex<std::collections::HashMap<String, (String, Vec<(u64, Vec<u8>)>)>>,
+        loaded: bool,
+    }
+    impl services::MxlSdk for FakeSdk {
+        fn sdk_loaded(&self) -> bool {
+            self.loaded
+        }
+        fn data_write(&self, key: &str, label: &str, grain: &[u8]) -> Result<String, String> {
+            let mut f = self.flows.lock().unwrap();
+            let e = f.entry(format!("id-{key}")).or_insert_with(|| (label.to_string(), Vec::new()));
+            let next = e.1.last().map(|g| g.0 + 1).unwrap_or(1000);
+            e.1.push((next, grain.to_vec()));
+            Ok(format!("id-{key}"))
+        }
+        fn data_flows(&self) -> Vec<Value> {
+            self.flows.lock().unwrap().iter().map(|(id, (label, _))| json!({"id": id, "label": label, "domain": "domain-wbs-anc"})).collect()
+        }
+        fn data_read(&self, flow_id: &str, after: u64) -> Result<(u64, Vec<Vec<u8>>), String> {
+            let f = self.flows.lock().unwrap();
+            let (_, g) = f.get(flow_id).ok_or("no flow")?;
+            let head = g.last().map(|x| x.0).unwrap_or(0);
+            if after == 0 {
+                return Ok((head, Vec::new()));
+            }
+            Ok((head, g.iter().filter(|x| x.0 > after).map(|x| x.1.clone()).collect()))
+        }
+    }
+
+    #[test]
+    fn a_grain_is_the_payload_from_its_length_field() {
+        let mut r = Room::new("ME".into());
+        r.say("ROLL VT", "TC".into());
+        let pkts = r.frame(false);
+        let g = grain_of(&pkts);
+        let full = st2110_40::payload(0, 0, &pkts);
+        assert_eq!(&g[..], &full[2..], "no extended sequence number");
+        assert_eq!(u16::from_be_bytes([g[0], g[1]]) as usize, g.len() - 6, "Length = the packet bytes after the header");
+        assert_eq!(g[2], 1, "ANC_Count");
+        // The SDK keeps 4096-byte grains: the zeros after the payload do not matter.
+        let mut padded = g.clone();
+        padded.resize(4096, 0);
+        let back = grain_packets(&padded);
+        assert_eq!(back.len(), 1);
+        assert_eq!(decode(&back[0].udw).unwrap().text, "ROLL VT");
+        // Another ANC packet in the grain (the ADG-40's metadata, 50 / 01) is not a chat line.
+        let other = AncPacket { c: false, line: 12, hoffset: 0, stream: None, did: TEXT_DID, sdid: 0x01, udw: b"SONG".to_vec() };
+        assert_eq!(grain_packets(&grain_of(&[other, pkts[0].clone()])).len(), 1);
+    }
+
+    #[test]
+    fn the_room_writes_mxl_flows_and_a_seat_reads_one() {
+        let sdk = FakeSdk { loaded: true, ..Default::default() };
+        let room = Mutex::new(Room::new("ANTHONY".into()));
+        lock(&room).enable = true;
+        mxl_scan_in(&room, &sdk);
+        assert!(lock(&room).mxl_loaded && lock(&room).mxl_sources.is_empty());
+        // My first line goes to my MXL flow.
+        let pkts = {
+            let mut r = lock(&room);
+            r.say("HELLO ROOM", "TC".into());
+            r.frame(false)
+        };
+        mxl_write_in(&room, &sdk, 0, &pkts);
+        let me = lock(&room).mxl_flow.clone();
+        assert_eq!(me, format!("id-{}", mxl_key(0)));
+        mxl_scan_in(&room, &sdk);
+        let src = chat_json_of(&lock(&room))["mxl_sources"][0]["key"].as_str().unwrap().to_string();
+        assert_eq!(src, format!("{MXL}{me}"));
+        assert_eq!(sdk.flows.lock().unwrap()[&me].0, "ADC-40 ANTHONY", "the flow's label");
+        // Seat 2 listens to my MXL flow: the first read starts at the head, so the old line is not heard again.
+        {
+            let mut r = lock(&room);
+            let sources = r.mxl_sources.clone();
+            assert!(seat_post(&mut r.seats[0], json!({"src": src}).as_object().unwrap(), &sources).unwrap());
+            assert_eq!((r.seats[0].src_name.as_str(), r.seats[0].group.as_str()), ("ADC-40 ANTHONY", ""));
+        }
+        assert!(mxl_read_in(&room, &sdk).is_empty(), "the head only");
+        // Two more frames: the line and its repeat. The seat hears the line once. (The first line's repeats are done.)
+        let pkts = {
+            let mut r = lock(&room);
+            r.outbox.clear();
+            r.say("STAND BY", "TC".into());
+            r.frame(false)
+        };
+        mxl_write_in(&room, &sdk, 0, &pkts);
+        mxl_write_in(&room, &sdk, 0, &pkts);
+        let heard = mxl_read_in(&room, &sdk);
+        assert_eq!(heard.len(), 1, "the repeat is dropped");
+        assert_eq!((heard[0].seat, heard[0].name.as_str(), heard[0].text.as_str()), (1, "ANTHONY", "STAND BY"), "seat 1 = the first talker");
+        assert!(mxl_read_in(&room, &sdk).is_empty(), "nothing new");
+        // An MXL seat is not written again; a network seat is, to its own flow.
+        lock(&room).seats[1] = Seat { group: "239.40.7.2".into(), port: 5040, talker: "BOB".into(), ..Default::default() };
+        mxl_write_in(&room, &sdk, 2, &pkts);
+        let j = chat_json_of(&lock(&room));
+        assert_eq!(j["seats"][0]["kind"], "mxl");
+        assert_eq!(j["seats"][1]["kind"], "net");
+        assert_eq!(j["seats"][1]["mxl_flow"].as_str(), Some(format!("id-{}", mxl_key(2)).as_str()));
+        assert_eq!(sdk.flows.lock().unwrap()[&format!("id-{}", mxl_key(2))].0, "ADC-40 SEAT 3 BOB");
+        assert_eq!((j["mxl"].as_bool(), j["mxl_on"].as_bool(), j["mxl_grains"].as_u64()), (Some(true), Some(true), Some(4)));
+        // MXL off: nothing more is written.
+        lock(&room).mxl = false;
+        mxl_write_in(&room, &sdk, 0, &pkts);
+        assert_eq!(sdk.flows.lock().unwrap()[&me].1.len(), 3);
+    }
+
+    #[test]
+    fn without_libmxl_the_room_writes_no_mxl() {
+        let sdk = FakeSdk::default();
+        let room = Mutex::new(Room::new("ME".into()));
+        mxl_scan_in(&room, &sdk);
+        let pkts = {
+            let mut r = lock(&room);
+            r.say("HI", "TC".into());
+            r.frame(false)
+        };
+        mxl_write_in(&room, &sdk, 0, &pkts);
+        assert!(sdk.flows.lock().unwrap().is_empty());
+        let j = chat_json_of(&lock(&room));
+        assert_eq!((j["mxl"].as_bool(), j["mxl_on"].as_bool()), (Some(true), Some(false)), "the setting stays on, the face shows MXL off");
+    }
+
+    #[test]
+    fn an_mxl_seat_and_the_mxl_setting_survive_the_save_and_the_load() {
+        let mut r = Room::new("ME".into());
+        r.mxl = false;
+        r.seats[4] = Seat { src: format!("{MXL}4d584c00-0000-8000-8000-000000000001"), src_name: "ADC-40 STUDIO B".into(), ..Default::default() };
+        let saved = serde_json::from_str::<Value>(&serde_json::to_string(&save_json(&r)).unwrap()).unwrap();
+        let mut back = Room::new("X".into());
+        load_json(&mut back, &saved);
+        assert!(!back.mxl);
+        assert_eq!(back.seats[4].mxl_id(), Some("4d584c00-0000-8000-8000-000000000001"));
+        assert_eq!((back.seats[4].src_name.as_str(), back.seats[4].group.as_str()), ("ADC-40 STUDIO B", ""));
+        let mut old = Room::new("X".into());
+        load_json(&mut old, &json!({"name": "ME"}));
+        assert!(old.mxl, "a room saved before slice 2 writes MXL");
     }
 
     #[test]
