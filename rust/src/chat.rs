@@ -637,6 +637,8 @@ fn seat_post(s: &mut Seat, o: &Map<String, Value>, sources: &[Value]) -> Result<
             Target::Key(src.to_string())
         };
         seat_set(s, target, sources)?;
+        // A pick from the list is a new talker: the person a typed address kept goes (a "sender" below sets one).
+        s.sender = None;
         rejoin = true;
     }
     if let Some(v) = o.get("sender").and_then(Value::as_str) {
@@ -1166,6 +1168,9 @@ mod tests {
         assert_eq!((s.mxl_id(), s.group.as_str(), s.sender, s.addr().as_str()), (Some("abc"), "", None, "mxl:abc"));
         assert!(post(&mut s, json!({"sender": "A1A"})).unwrap());
         assert_eq!(s.addr(), "mxl:abc/00000A1A");
+        assert!(post(&mut s, json!({"addr": "@own/B0B"})).unwrap());
+        assert!(post(&mut s, json!({"src": "mxl:abc"})).unwrap());
+        assert_eq!((s.sender, s.addr().as_str()), (None, "mxl:abc"), "a pick from the list does not keep the typed person");
         assert!(post(&mut s, json!({"addr": "NONE"})).unwrap());
         assert_eq!((s.taken(), s.sender, s.addr().as_str()), (false, None, ""));
         assert!(post(&mut s, json!({"addr": "no such stream"})).is_err(), "a key that Discovery did not hear");
