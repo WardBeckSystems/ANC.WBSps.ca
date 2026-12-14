@@ -1,6 +1,6 @@
 {
   "views": [
-    {"view": "anc", "minModules": 3, "models": ["ADG-40", "ADR-40", "ADC-40"], "selectors": {".anc-gen": 1, ".anc-rx": 1, ".anc-chat": 1, ".anc-seat": 6}}
+    {"view": "anc", "minModules": 3, "models": ["ADG-40", "ADR-40", "ADC-40"], "selectors": {".anc-gen": 1, ".anc-rx": 1, ".anc-chat": 1, ".anc-seat": 6, "[data-anc-chat=\"mxl\"]": 1}}
   ],
   "rust": {"crates": ["wbs-anc"]},
   "api": [
