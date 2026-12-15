@@ -21,6 +21,8 @@ import type { CaptionRow } from './api-types';
 
 /** The characters of a screen, of a time, and of a caption row (a CEA-608 row). */
 const COLS = 16, TC_COLS = 8, ROW_COLS = 32;
+/** The main bus: the sound of the main meters, and the INPUT of a new ACC-40. */
+const MAIN_BUS = 'wbs-flow-master-stereo';
 /** The rows that the list keeps in the page. */
 const ROWS = 24;
 /** The names of the languages. Why: the Tap gives Whisper's codes. */
@@ -37,6 +39,7 @@ function stateText(): [string, 'red' | 'green' | 'yellow'] {
   if (!c) return ['NO TAP', 'red'];
   if (c.state === 'download') return [`DOWNLOAD ${Math.round(c.progress * 100)}%`, 'yellow'];
   if (c.state === 'error') return ['ERROR', 'red'];
+  if (c.enable && !c.src) return ['PICK AN INPUT', 'yellow'];
   return [c.state.toUpperCase(), c.state === 'off' ? 'red' : c.state === 'loading' ? 'yellow' : 'green'];
 }
 
@@ -47,7 +50,7 @@ export function captionsHtml(): string {
     `<button type="button" class="wbs-key${on ? ' active' : ''}" data-acc="${k}" aria-pressed="${on}" title="${esc(title)}">${label}</button>`;
   const hears = !!c && c.enable && c.dbfs > -50;
   const fault = failed || c?.error || '';
-  const live = !!c && c.enable && (c.state === 'listening' || c.state === 'writing');
+  const live = !!c && c.enable && !!c.src && (c.state === 'listening' || c.state === 'writing');
   const [st, ink] = stateText();
   const model = c?.models.find((m) => m.size === c.size);
   const row = (r: CaptionRow) => `<div class="anc-log-row acc-row" title="${esc(`${r.tc} UTC: ${r.text}${r.heard ? ` (received as ANC ${(r.heard - r.end).toFixed(1)} s after its last word)` : ' (not received as ANC)'}`)}">${dotName(r.tc, TC_COLS, '', r.heard ? 'green' : 'red')}${dotName(r.text, ROW_COLS, '', r.heard ? 'green' : 'red')}</div>`;
@@ -82,6 +85,8 @@ export function captionsClick(e: Event, draw: () => void): boolean {
   if (!el) return false;
   if (!c) return true;
   const k = el.dataset.acc!;
+  // CAPTION with no INPUT takes the main bus. Why: else it says LISTENING and hears nothing (user, 2026-12-14).
+  if (k === 'enable' && !c.enable && !c.src) { send({ enable: true, src: MAIN_BUS }, draw); return true; }
   if (k === 'enable' || k === 'send') { send({ [k]: !c[k] }, draw); return true; }
   if (k === 'clear') { send({ clear: true }, draw); return true; }
   e.preventDefault();

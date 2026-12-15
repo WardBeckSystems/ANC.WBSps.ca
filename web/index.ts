@@ -49,6 +49,7 @@ import { dotName, dotRow, twoLines } from '../../src/views/xtm/lib/dot-name';
 import { openDotMenu, dotMenuOpenFrom, closeDotMenu, type DotChoice } from '../../src/views/xtm/lib/dot-select';
 import { openDotKeyboard } from '../../src/views/xtm/lib/dot-keyboard';
 import { stepHtml, paintStep, stepScreenClick, type StepOpt } from '../../src/views/xtm/lib/dot-step';
+import { racks } from '../../src/audio/engine/racks';
 import { captionsHtml, captionsClick, captionsApi, captionsTick } from './captions-face';
 import { captions } from './captions';
 import { anc, say, setSeat, SEATS, type ChatSeat } from './anc';
@@ -253,6 +254,7 @@ export class AncView {
     anc.watch(this.el);
     captions.onChange(() => { captionsTick(this.el); this.render(); });
     captions.watch(this.el);
+    racks.watch(this.el); // The flows for the ACC-40's INPUT.
     this.render();
     this.el.addEventListener('click', (e) => this.click(e));
     this.el.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && (e.target as HTMLElement).matches('[role="button"]')) this.click(e); });
