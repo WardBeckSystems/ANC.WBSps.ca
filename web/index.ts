@@ -49,8 +49,9 @@ import { dotName, dotRow, twoLines } from '../../src/views/xtm/lib/dot-name';
 import { openDotMenu, dotMenuOpenFrom, closeDotMenu, type DotChoice } from '../../src/views/xtm/lib/dot-select';
 import { openDotKeyboard } from '../../src/views/xtm/lib/dot-keyboard';
 import { stepHtml, paintStep, stepScreenClick, type StepOpt } from '../../src/views/xtm/lib/dot-step';
+import { patchRack } from '../../src/modules/rack-patch';
 import { racks } from '../../src/audio/engine/racks';
-import { captionsHtml, captionsClick, captionsApi, captionsTick } from './captions-face';
+import { captionsHtml, captionsClick, captionsApi, captionsTick, captionsRows } from './captions-face';
 import { captions } from './captions';
 import { anc, say, setSeat, SEATS, type ChatSeat } from './anc';
 
@@ -262,13 +263,19 @@ export class AncView {
     return this;
   }
 
-  /** Draws the rack. It waits while a menu, a keyboard or a typed box is open. Why: a redraw must not close them. */
+  /**
+   * Draws the rack: only what changed (patchRack), so the modules keep still (user, 2026-12-14: "this jiggles").
+   * It waits while a menu, a keyboard or a typed box is open. Why: a redraw must not close them.
+   */
   private render(): void {
     if (document.querySelector('.dm-menu, .dm-kbd') || this.el.querySelector('.anc-type')) return;
-    this.el.innerHTML = `<div class="wbs-bay ir-bay anc-bay">${genHtml()}${rxHtml()}${chatHtml()}${captionsHtml()}</div>`;
+    captionsRows(this.el);
+    if (!patchRack(this.el, `<div class="wbs-bay ir-bay anc-bay">${genHtml()}${rxHtml()}${chatHtml()}${captionsHtml()}</div>`)) return;
+    captionsRows(this.el); // A module that was made new has an empty list.
     const ring = this.el.querySelector('.anc-chat .dm-step');
     if (ring) paintStep(ring, seatOpts(), String(picked), (v) => ({ 'anc-pick': v }), picked === 0 ? anc.online && anc.a.chat.enable : !!anc.a.chat.seats[picked - 1]?.kind);
-    this.el.querySelectorAll('.anc-log').forEach((log) => { log.scrollTop = log.scrollHeight; });
+    const talk = this.el.querySelector<HTMLElement>('.anc-chat .anc-log');
+    if (talk) talk.scrollTop = talk.scrollHeight;
   }
 
   /** Handles a click or a key on a key, a screen or SOURCE. Why: each control of the face acts through it. */
@@ -374,7 +381,7 @@ export class AncView {
       if (done) return;
       done = true;
       const v = box.value;
-      box.remove();
+      box.replaceWith(screen); // patchRack writes into the screen that was there.
       if (keep && v !== (anc.a.gen[field] ?? '')) anc.set({ gen: { [field]: v } }); else this.render();
     };
     box.addEventListener('keydown', (e) => {

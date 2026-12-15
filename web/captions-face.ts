@@ -43,6 +43,42 @@ function stateText(): [string, 'red' | 'green' | 'yellow'] {
   return [c.state.toUpperCase(), c.state === 'off' ? 'red' : c.state === 'loading' ? 'yellow' : 'green'];
 }
 
+/** Gives the HTML of one caption row: the time that it was said, and the words. */
+const rowHtml = (r: CaptionRow): string => `<div class="anc-log-row acc-row" title="${esc(`${r.tc} UTC: ${r.text}${r.heard ? ` (received as ANC ${(r.heard - r.end).toFixed(1)} s after its last word)` : ' (not received as ANC)'}`)}">${dotName(r.tc, TC_COLS, '', r.heard ? 'green' : 'red')}${dotName(r.text, ROW_COLS, '', r.heard ? 'green' : 'red')}</div>`;
+
+/**
+ * Draws the rows into the list: a new row comes at the foot, an old one goes from the top, and the others stay.
+ * The list follows the newest row, but not while the user looks at the older ones.
+ *
+ * Why: before, each update built every row again and the module jiggled (user, 2026-12-14: "this jiggles when new info
+ * comes in"). captionsHtml leaves the list empty, so patchRack does not touch the rows.
+ */
+export function captionsRows(host: HTMLElement): void {
+  const log = host.querySelector<HTMLElement>('.acc-log');
+  if (!log) return;
+  const rows = captions.c?.rows.slice(-ROWS) ?? [];
+  const now = rows.map((r) => `${r.seq}|${r.heard > 0}|${r.text}`);
+  const els = Array.from(log.children) as HTMLElement[];
+  if (els.length === Math.max(1, now.length) && (now.length ? now.every((k, i) => els[i].dataset.accRow === k) : els[0].dataset.accRow === 'none')) return;
+  const foot = log.scrollHeight - log.scrollTop - log.clientHeight < 8;
+  const had = new Map(els.map((e) => [e.dataset.accRow!, e]));
+  const keep = new Set(now.length ? now : ['none']);
+  for (const e of els) if (!keep.has(e.dataset.accRow!)) e.remove();
+  const make = (k: string, html: string): HTMLElement => {
+    const t = document.createElement('template');
+    t.innerHTML = html;
+    const e = t.content.firstElementChild as HTMLElement;
+    e.dataset.accRow = k;
+    return e;
+  };
+  if (!now.length) { if (!had.has('none')) log.append(make('none', dotName('NO CAPTIONS', TC_COLS + ROW_COLS, '', 'red'))); return; }
+  now.forEach((k, i) => {
+    const e = had.get(k) ?? make(k, rowHtml(rows[i]));
+    if (log.children[i] !== e) log.insertBefore(e, log.children[i] ?? null);
+  });
+  if (foot || !els.length) log.scrollTop = log.scrollHeight;
+}
+
 /** Gives the HTML of the ACC-40. */
 export function captionsHtml(): string {
   const c = captions.c;
@@ -53,8 +89,7 @@ export function captionsHtml(): string {
   const live = !!c && c.enable && !!c.src && (c.state === 'listening' || c.state === 'writing');
   const [st, ink] = stateText();
   const model = c?.models.find((m) => m.size === c.size);
-  const row = (r: CaptionRow) => `<div class="anc-log-row acc-row" title="${esc(`${r.tc} UTC: ${r.text}${r.heard ? ` (received as ANC ${(r.heard - r.end).toFixed(1)} s after its last word)` : ' (not received as ANC)'}`)}">${dotName(r.tc, TC_COLS, '', r.heard ? 'green' : 'red')}${dotName(r.text, ROW_COLS, '', r.heard ? 'green' : 'red')}</div>`;
-  const rows = c?.rows.slice(-ROWS) ?? [];
+  const rows = c?.rows.length ?? 0;
   return `<section class="wbs-mod ir-mod anc-mod anc-acc" data-rack-units="3" style="--rack-units:3" aria-label="ACC-40 ANC closed captioner">
     <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span>ACC-40</span></div>
     <div class="wbs-mod-does">CLOSED CAPTIONS</div>
@@ -68,8 +103,8 @@ export function captionsHtml(): string {
       <div class="wbs-mod-grp"><div class="wbs-keys" style="--wbs-keys:1">${key(!!c?.enable, 'enable', 'CAPTION', c?.enable ? 'Writing what is said: press to stop' : `Write what is said, on this machine${model && !model.here ? `. The first time it downloads the model (${model.mb} MB)` : ''}`)}</div></div>
       <div class="wbs-mod-grp"><div class="wbs-keys" style="--wbs-keys:1">${key(!!c?.send, 'send', 'SEND', c?.refused || (c?.send ? `Sending ST 2110-40 to ${c.dest}: press to stop` : `Send the captions to the network too, ST 2110-40 to ${c?.dest ?? ''}`))}</div></div>
     </div>
-    <div class="wbs-mod-grp anc-log acc-log${c ? '' : ' ir-idle'}" data-title="CAPTIONS UTC">${rows.length ? rows.map(row).join('') : dotName('NO CAPTIONS', TC_COLS + ROW_COLS, '', 'red')}</div>
-    <div class="wbs-mod-grp${c ? '' : ' ir-idle'}"><div class="wbs-keys" style="--wbs-keys:1"><button type="button" class="wbs-key" data-acc="clear" title="Take the captions away, here and on the loudness chart"${rows.length ? '' : ' disabled'}>CLEAR</button></div></div>
+    <div class="wbs-mod-grp anc-log acc-log${c ? '' : ' ir-idle'}" data-title="CAPTIONS UTC"></div>
+    <div class="wbs-mod-grp${c ? '' : ' ir-idle'}"><div class="wbs-keys" style="--wbs-keys:1"><button type="button" class="wbs-key" data-acc="clear" title="Take the captions away, here and on the loudness chart"${rows ? '' : ' disabled'}>CLEAR</button></div></div>
   </section>`;
 }
 
