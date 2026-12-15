@@ -64,6 +64,7 @@ use std::time::{Duration, Instant};
 use wbs_plugin::services;
 
 use crate::st2110_40::{self, AncPacket, CHAT_SDID, TEXT_DID};
+use wbs_anc_wire::{chat_packets, cut, decode, encode, grain_of, grain_packets, Msg, MAX_NAME};
 use crate::{lock, rx, DEFAULT_PORT, FPS, PT, TC_NAME};
 
 /// The Discovery owner name of the room's announcement. Why: Discovery replaces the announcements of one owner as a set.
@@ -80,25 +81,8 @@ const REPEATS: u8 = 10;
 const TICK: Duration = Duration::from_millis(100);
 /// The time between two presence packets while no line repeats.
 const PRESENCE: Duration = Duration::from_secs(1);
-/// The max. bytes of a name in a packet. Why: the text must keep most of the 255 bytes.
-const MAX_NAME: usize = 32;
-/// The max. bytes of a whole UDW (ST 291 Data_Count is 8 bits).
-const MAX_UDW: usize = 255;
 /// The (sender, sequence) pairs that a seat keeps to drop repeats. Why: a line repeats 10 times; 64 is more than enough.
 const SEEN: usize = 64;
-/// The first byte of a chat UDW: the format of its fields. Why: a later format can be told apart.
-pub(crate) const FORMAT: u8 = 1;
-/// The tags of a chat line's fields (see the table at the top). Why: encode and decode share them.
-pub(crate) mod tag {
-    pub const SENDER: u8 = 1;
-    pub const SEQ: u8 = 2;
-    pub const TIME: u8 = 3;
-    pub const NAME: u8 = 4;
-    pub const TEXT: u8 = 5;
-}
-/// The bytes of a record before its name and text: the format byte, SENDER, SEQ, TIME, and the tag and length of
-/// NAME and TEXT. Why: the text gets what is left of 255 bytes.
-const FIXED: usize = 1 + (2 + 4) + (2 + 4) + (2 + 8) + 2 + 2;
 /// Set when a line waits to go out at once. Why: the owner: a line goes out over ANC at once when Enter is hit.
 static SAY_NOW: AtomicBool = AtomicBool::new(false);
 /// The seat source that is this Tap's own room. Why: a test of the room on one box.
@@ -115,27 +99,6 @@ fn mxl_key(seat: usize) -> String {
     format!("adc40:{}:{who}", wbs_net::host_v4())
 }
 
-/// Gives the MXL grain of these ANC packets: their RFC 8331 payload from the Length field on (the SDK does not
-/// store the RTP header and the extended sequence number). Why: each frame that the room sends or hears.
-pub(crate) fn grain_of(pkts: &[AncPacket]) -> Vec<u8> {
-    st2110_40::payload(0, 0, pkts)[2..].to_vec()
-}
-
-/// Gives the chat packets (50 / 02, good checksum) of an RFC 8331 payload. Why: the RTP and MXL readers share it.
-fn chat_packets(payload: &[u8]) -> Vec<AncPacket> {
-    st2110_40::parse_payload(payload)
-        .map(|p| p.packets.into_iter().filter(|d| d.checksum_ok && d.pkt.did == TEXT_DID && d.pkt.sdid == CHAT_SDID).map(|d| d.pkt).collect())
-        .unwrap_or_default()
-}
-
-/// Gives the chat packets of one MXL grain (the payload from its Length field on). Why: an MXL seat reads them.
-pub(crate) fn grain_packets(grain: &[u8]) -> Vec<AncPacket> {
-    let mut p = Vec::with_capacity(grain.len() + 2);
-    p.extend_from_slice(&[0, 0]);
-    p.extend_from_slice(grain);
-    chat_packets(&p)
-}
-
 /// Gives 239.40.<host octet 4>.2: the room's group, beside the ADG-40's .1. Why: the two streams must not mix.
 pub fn chat_group() -> Ipv4Addr {
     Ipv4Addr::new(239, 40, wbs_net::host_v4().octets()[3], 2)
@@ -144,80 +107,6 @@ pub fn chat_group() -> Ipv4Addr {
 /// Gives the address that the room sends to: the group, or 127.0.0.1 in WBS_DRY_RUN. Why: a test Tap stays off the network.
 fn dest() -> Ipv4Addr {
     if wbs_common::dry_run() { Ipv4Addr::LOCALHOST } else { chat_group() }
-}
-
-/// Cuts a string to at most `max` bytes, on a character. Why: the UDW must stay valid UTF-8 within 255 bytes.
-fn cut(s: &str, max: usize) -> &str {
-    let mut n = max.min(s.len());
-    while !s.is_char_boundary(n) {
-        n -= 1;
-    }
-    &s[..n]
-}
-
-/// One chat line on the wire, as its metadata fields: who (SENDER, NAME), its number (SEQ), when (TIME) and what
-/// (TEXT; empty = presence).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Msg {
-    pub(crate) sender: u32,
-    pub(crate) seq: u32,
-    /// UTC milliseconds since 1970 (0 = not sent).
-    pub(crate) time_ms: u64,
-    pub(crate) name: String,
-    pub(crate) text: String,
-}
-
-/// Adds one field (tag, length, value) to a record. Why: encode() writes each field the same way.
-fn field(b: &mut Vec<u8>, tag: u8, v: &[u8]) {
-    b.push(tag);
-    b.push(v.len() as u8);
-    b.extend_from_slice(v);
-}
-
-/// Gives the UDW of a chat line: the format byte, then SENDER, SEQ, TIME, NAME and (when there is text) TEXT. The
-/// name is cut to 32 bytes and the text to what is left of 255 bytes, each on a character.
-///
-/// Why: the room writes each line and each presence with it, and the seats read it back with decode().
-pub(crate) fn encode(m: &Msg) -> Vec<u8> {
-    let name = cut(&m.name, MAX_NAME);
-    let text = cut(&m.text, MAX_UDW - FIXED - name.len());
-    let mut b = Vec::with_capacity(FIXED + name.len() + text.len());
-    b.push(FORMAT);
-    field(&mut b, tag::SENDER, &m.sender.to_be_bytes());
-    field(&mut b, tag::SEQ, &m.seq.to_be_bytes());
-    field(&mut b, tag::TIME, &m.time_ms.to_be_bytes());
-    field(&mut b, tag::NAME, name.as_bytes());
-    if !text.is_empty() {
-        field(&mut b, tag::TEXT, text.as_bytes());
-    }
-    b
-}
-
-/// Reads the UDW of a chat line. Gives None when the format byte is not 1, a field runs past the end, a number
-/// field has the wrong length, or SENDER or SEQ is missing. A tag it does not know is skipped.
-///
-/// Why: each seat reads each 50 / 02 packet with it.
-pub(crate) fn decode(udw: &[u8]) -> Option<Msg> {
-    let (&format, mut rest) = udw.split_first()?;
-    if format != FORMAT {
-        return None;
-    }
-    let (mut sender, mut seq, mut time_ms, mut name, mut text) = (None, None, 0u64, String::new(), String::new());
-    while !rest.is_empty() {
-        let (&t, after) = rest.split_first()?;
-        let (&n, after) = after.split_first()?;
-        let v = after.get(..n as usize)?;
-        rest = &after[n as usize..];
-        match t {
-            tag::SENDER => sender = Some(u32::from_be_bytes(v.try_into().ok()?)),
-            tag::SEQ => seq = Some(u32::from_be_bytes(v.try_into().ok()?)),
-            tag::TIME => time_ms = u64::from_be_bytes(v.try_into().ok()?),
-            tag::NAME => name = String::from_utf8_lossy(v).into_owned(),
-            tag::TEXT => text = String::from_utf8_lossy(v).into_owned(),
-            _ => {}
-        }
-    }
-    Some(Msg { sender: sender?, seq: seq?, time_ms, name, text })
 }
 
 /// Gives my sender id: a hash of this Tap's address, never 0. Why: the same talker after a restart or a rename.
@@ -913,7 +802,7 @@ pub(crate) fn chat_loop() {
                 }
                 if wbs_common::profile::refuse_transmit().is_none() {
                     if out.is_none() {
-                        out = crate::gen::out_socket().map_err(|e| lock(room()).error = format!("socket: {e}")).ok();
+                        out = wbs_anc_wire::out_socket().map_err(|e| lock(room()).error = format!("socket: {e}")).ok();
                     }
                     if let Some(s) = out.as_ref() {
                         let ts = ((wbs_common::current_tai_ns() as u128 * 90_000 / 1_000_000_000) & 0xFFFF_FFFF) as u32;
@@ -1056,6 +945,7 @@ pub(crate) fn device() -> wbs_plugin::Device {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wbs_anc_wire::{tag, FIXED, FORMAT};
 
     /// Gives a chat line from BOB (sender 0xB0B), said at 13:45:07.870 UTC on 2026-12-14.
     fn bob(seq: u32, text: &str) -> Msg {

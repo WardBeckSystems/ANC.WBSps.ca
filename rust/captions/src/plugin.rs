@@ -1,0 +1,60 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! Plugs the ACC-40 into the Tap: /api/captions, the device, the parameters and the signal path of its audio.
+
+use wbs_plugin::reply::loads_obj;
+use wbs_plugin::{json_reply, Plugin, RouteResult};
+
+/// The ACC-40 plugin. Why: the Tap host routes /api/captions to it.
+struct CaptionsPlugin;
+
+impl Plugin for CaptionsPlugin {
+    wbs_plugin::endpoints!();
+    fn name(&self) -> &'static str {
+        "captions"
+    }
+    fn devices(&self) -> Vec<wbs_plugin::Device> {
+        crate::devices()
+    }
+    /// Answers GET /api/captions.
+    fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
+        (path == "/api/captions").then(|| Ok(json_reply(&crate::status())))
+    }
+    /// Answers POST /api/captions.
+    fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
+        (path == "/api/captions").then(|| loads_obj(body).and_then(|d| crate::post(&d)).map(|v| json_reply(&v)))
+    }
+}
+
+/// Plugs the ACC-40 into the host, and starts it 3 s later, when the MXL engine is up.
+pub fn plug() {
+    wbs_plugin::register(&CaptionsPlugin);
+    wbs_plugin::path::provide(hop);
+    wbs_plugin::params::declare(params());
+    wbs_plugin::spawn_named("captions-start", || {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        crate::start();
+    });
+}
+
+/// Gives the signal path of the audio sent on. Why: the path view of the XTM explains where each flow comes from.
+fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
+    use wbs_plugin::path::Hop;
+    if flow != crate::AUDIO_FLOW {
+        return None;
+    }
+    let st = crate::status();
+    let h = Hop::new().flow(st["src"].as_str().unwrap_or("")).step("ACC-40: the input, as it came in".to_string());
+    Some(if st["enable"].as_bool().unwrap_or(false) { h } else { h.idle() })
+}
+
+/// Gives the parameters for the registry: captions/…. Why: IS-12, the API card and LOGIC read and set them.
+pub fn params() -> Vec<wbs_plugin::params::Param> {
+    use wbs_plugin::params::Param;
+    const M: &str = "captions";
+    const A: &str = "/api/captions";
+    vec![
+        Param::boolean(M, "captions/enable", "ACC-40 · CAPTION").read(A, "/enable").write(A, r#"{"enable": $v}"#),
+        Param::boolean(M, "captions/send", "ACC-40 · SEND").read(A, "/send").write(A, r#"{"send": $v}"#).on_air(),
+        Param::text(M, "captions/src", "ACC-40 · INPUT").read(A, "/src").write(A, r#"{"src": $v}"#),
+    ]
+}

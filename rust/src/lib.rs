@@ -52,10 +52,12 @@ mod chat;
 mod gen;
 pub mod plugin;
 mod rx;
-pub mod st2110_40;
 mod store;
 
 pub use chat::chat_group;
+/// The wire format (crate wbs-anc-wire). Why: the ACC-40 (crate wbs-captions) writes the same packets.
+pub use wbs_anc_wire::{st2110_40, DEFAULT_PORT, FPS};
+use wbs_anc_wire::PT;
 pub use gen::{gen_sdp, tc100};
 pub use plugin::plug;
 pub use rx::{sdp_dest, sdp_fps};
@@ -69,14 +71,6 @@ use st2110_40::{Rate, Tc};
 
 /// The Discovery owner name of the generator's announcement. Why: Discovery replaces the announcements of one owner as a set.
 const OWNER: &str = "anc";
-/// The RTP payload type of the generator's packets. Why: the SDP and each RTP header must give the same type.
-const PT: u8 = 100;
-/// The default UDP port: 5040 ("-40").
-///
-/// Why: it is not AES67's 5004, so that a receiver bound to this port hears no audio streams.
-pub const DEFAULT_PORT: u16 = 5040;
-/// TC100: 100 frames a second. Why: this is the TCG's house rate, and the generator sends one packet each frame.
-pub const FPS: u64 = 100;
 /// The name of the timecode on the face and in the SDP. Why: the face, the SDP and the devices list show the same name.
 pub const TC_NAME: &str = "TC100 UTC";
 

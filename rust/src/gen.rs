@@ -5,13 +5,13 @@
 //! the devices list and the start), store.rs (the settings) and rx.rs (the tests read a generator frame back).
 
 use serde_json::{json, Map, Value};
-use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use wbs_plugin::services;
 
 use crate::st2110_40::{self, AncPacket, Rate};
+use wbs_anc_wire::{caption_burst, out_socket};
 use crate::{art, default_group, lock, DEFAULT_PORT, FPS, OWNER, PT, TC_NAME};
 
 /// The settings and the live state of the generator.
@@ -150,19 +150,6 @@ struct Captions {
     last: Option<Instant>,
 }
 
-/// Gives the CEA-608 pairs of one caption row: roll-up 2 rows and a carriage return, then the text.
-///
-/// Why: a CEA-608 decoder needs the control codes before the characters. The receiver's test uses it too.
-pub(crate) fn caption_burst(text: &str) -> Vec<[u8; 2]> {
-    // Roll-up 2 rows and a carriage return. Each control code goes twice. Then the text, two characters in each pair.
-    let mut v = vec![[0x14, 0x25], [0x14, 0x25], [0x14, 0x2D], [0x14, 0x2D]];
-    let chars: Vec<u8> = text.chars().filter(|c| (' '..='~').contains(c)).take(32).map(|c| c as u8).collect();
-    for ch in chars.chunks(2) {
-        v.push([ch[0], *ch.get(1).unwrap_or(&0)]);
-    }
-    v
-}
-
 /// Gets the song each 3 s, outside the frame loop.
 ///
 /// Why: MPRIS asks the session bus, which is too slow for the 10 ms frames.
@@ -275,21 +262,6 @@ pub(crate) fn gen_loop() {
             _ => g.error.clear(),
         }
     }
-}
-
-/// Opens the generator's UDP socket: multicast TTL (WBS_AES67_TTL, default 16), loopback on, the host's interface.
-///
-/// Why: the receiver on the same Tap must hear the generator (loopback), and the TTL must match the AES67 senders.
-pub(crate) fn out_socket() -> std::io::Result<UdpSocket> {
-    let s = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
-    s.set_multicast_ttl_v4(std::env::var("WBS_AES67_TTL").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(16))?;
-    s.set_multicast_loop_v4(true)?;
-    let host = wbs_net::host_v4();
-    if !host.is_loopback() {
-        let _ = s.set_multicast_if_v4(&host);
-    }
-    s.bind(&SockAddr::from(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0)))?;
-    Ok(s.into())
 }
 
 /// Gives the generator's part of GET /api/anc. Why: the face shows these fields on the ADG-40.

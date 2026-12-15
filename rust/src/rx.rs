@@ -388,7 +388,8 @@ pub(crate) fn device() -> wbs_plugin::Device {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gen::{caption_burst, tc100};
+    use crate::gen::tc100;
+    use wbs_anc_wire::caption_burst;
     use crate::st2110_40::AncPacket;
     use crate::PT;
 

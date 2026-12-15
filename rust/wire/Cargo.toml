@@ -1,0 +1,14 @@
+[package]
+name = "wbs-anc-wire"
+description = "The wire format of the ANC rack: ST 2110-40 / RFC 8331 packets, ATC, CDP, CEA-608 rows and the timed record (DID 50 / SDID 02)"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+socket2.workspace = true
+wbs-net.workspace = true
+
+[dev-dependencies]
+wbs-generators.workspace = true

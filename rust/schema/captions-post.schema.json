@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CaptionsPost",
+  "description": "The POST /api/captions body.",
+  "type": "object",
+  "properties": {
+    "enable": {
+      "description": "The captioner on or off. On for the first time: the model is downloaded.",
+      "type": "boolean"
+    },
+    "send": {
+      "description": "The captions to the network (ST 2110-40) too.",
+      "type": "boolean"
+    },
+    "src": {
+      "description": "The MXL flow of the input (\"\" for none).",
+      "type": "string"
+    },
+    "size": {
+      "description": "The model: tiny, base or small.",
+      "type": "string"
+    },
+    "lang": {
+      "description": "The language that is spoken.",
+      "type": "string"
+    },
+    "clear": {
+      "description": "Take the rows away.",
+      "type": "boolean"
+    }
+  }
+}

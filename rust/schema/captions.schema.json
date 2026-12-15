@@ -1,0 +1,230 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Captions",
+  "description": "The GET /api/captions reply: the settings, the recognizer, the two outputs and the rows of the last five minutes.",
+  "type": "object",
+  "required": [
+    "anc_flow",
+    "audio_flow",
+    "channels",
+    "dbfs",
+    "dest",
+    "dropped",
+    "enable",
+    "error",
+    "id",
+    "lag_s",
+    "lang",
+    "langs",
+    "models",
+    "mxl",
+    "now_ms",
+    "progress",
+    "rate",
+    "refused",
+    "rows",
+    "send",
+    "sent",
+    "size",
+    "src",
+    "src_label",
+    "state"
+  ],
+  "properties": {
+    "id": {
+      "description": "Always ACC-40.",
+      "type": "string"
+    },
+    "now_ms": {
+      "description": "The Tap's clock, unix milliseconds. Why: the chart places the rows on the browser's clock.",
+      "type": "number",
+      "format": "double"
+    },
+    "enable": {
+      "type": "boolean"
+    },
+    "send": {
+      "description": "SEND: the captions also go to the network (ST 2110-40).",
+      "type": "boolean"
+    },
+    "src": {
+      "description": "The MXL flow of the input.",
+      "type": "string"
+    },
+    "src_label": {
+      "type": "string"
+    },
+    "channels": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "rate": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "dbfs": {
+      "description": "The level of the input, dBFS (−120 for silence).",
+      "type": "number",
+      "format": "double"
+    },
+    "state": {
+      "$ref": "#/definitions/State"
+    },
+    "progress": {
+      "description": "How much of the model is downloaded, 0 to 1 (while `state` is download).",
+      "type": "number",
+      "format": "double"
+    },
+    "size": {
+      "description": "The model: tiny, base or small.",
+      "type": "string"
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/CaptionModel"
+      }
+    },
+    "lang": {
+      "description": "The language that is spoken: en, fr …",
+      "type": "string"
+    },
+    "langs": {
+      "description": "The languages to choose from.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "lag_s": {
+      "description": "How long after its last word the last phrase was written, seconds.",
+      "type": "number",
+      "format": "double"
+    },
+    "dropped": {
+      "description": "The phrases that the recognizer had no time for.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0.0
+    },
+    "audio_flow": {
+      "description": "The MXL flow of the audio sent on.",
+      "type": "string"
+    },
+    "anc_flow": {
+      "description": "The MXL data flow of the captions (\"\" before the first one).",
+      "type": "string"
+    },
+    "dest": {
+      "description": "Where SEND sends: 239.40.<host octet 4>.3:5040.",
+      "type": "string"
+    },
+    "sent": {
+      "description": "The ST 2110-40 packets sent.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0.0
+    },
+    "refused": {
+      "description": "Why this Tap may not transmit (\"\" when it may).",
+      "type": "string"
+    },
+    "mxl": {
+      "description": "The MXL library is on this machine: the captions go out, and come back, as an MXL data flow.",
+      "type": "boolean"
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/CaptionRow"
+      }
+    },
+    "error": {
+      "description": "The last error (\"\" for none).",
+      "type": "string"
+    }
+  },
+  "definitions": {
+    "State": {
+      "description": "What the recognizer does now. Why: the face shows it on one screen.",
+      "type": "string",
+      "enum": [
+        "off",
+        "download",
+        "loading",
+        "listening",
+        "writing",
+        "error"
+      ]
+    },
+    "CaptionModel": {
+      "description": "A model that the captioner can use.",
+      "type": "object",
+      "required": [
+        "here",
+        "mb",
+        "size"
+      ],
+      "properties": {
+        "size": {
+          "description": "tiny, base or small.",
+          "type": "string"
+        },
+        "mb": {
+          "description": "The size of the download, MB.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "here": {
+          "description": "It is on this machine already, for the language now.",
+          "type": "boolean"
+        }
+      }
+    },
+    "CaptionRow": {
+      "description": "One caption row: a CEA-608 row of at most 32 characters.",
+      "type": "object",
+      "required": [
+        "at",
+        "end",
+        "heard",
+        "seq",
+        "tc",
+        "text"
+      ],
+      "properties": {
+        "seq": {
+          "description": "Its number, as in its ANC record.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "at": {
+          "description": "When it was said, unix seconds on the Tap's clock (the TIME of its ANC record).",
+          "type": "number",
+          "format": "double"
+        },
+        "end": {
+          "description": "When its last word was said.",
+          "type": "number",
+          "format": "double"
+        },
+        "heard": {
+          "description": "When its ANC record was received, unix seconds (0: not yet, or no libmxl on this machine).",
+          "type": "number",
+          "format": "double"
+        },
+        "tc": {
+          "description": "`at` as UTC hh:mm:ss.",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}
