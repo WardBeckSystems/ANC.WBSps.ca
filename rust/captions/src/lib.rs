@@ -158,6 +158,11 @@ pub(crate) fn st() -> &'static Mutex<Caps> {
 /// Counts up at each change of the input, the model or ENABLE. Why: the threads begin again when it changes.
 pub(crate) static GEN: AtomicU64 = AtomicU64::new(0);
 
+/// Tells if it transmits to the network now (None: the state is busy). Why: demand keeps the Tap awake for it.
+pub(crate) fn sending() -> Option<bool> {
+    st().try_lock().ok().map(|g| g.enable && g.send)
+}
+
 /// Gives the path of captions.json, beside the Tap's log.
 fn file() -> std::path::PathBuf {
     wbs_log::log_path().with_file_name("captions.json")

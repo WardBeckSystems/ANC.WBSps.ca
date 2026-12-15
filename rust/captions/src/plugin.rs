@@ -30,6 +30,8 @@ pub fn plug() {
     wbs_plugin::register(&CaptionsPlugin);
     wbs_plugin::path::provide(hop);
     wbs_plugin::params::declare(params());
+    // A transmitter that is on works with no page open (SEND); else the captioner sleeps with the Tap.
+    wbs_common::demand::provide("captions", crate::sending);
     wbs_plugin::spawn_named("captions-start", || {
         std::thread::sleep(std::time::Duration::from_secs(3));
         crate::start();

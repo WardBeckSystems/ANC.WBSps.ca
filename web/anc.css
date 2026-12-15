@@ -41,3 +41,9 @@
    than the module. */
 .anc-log { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
 .anc-log-row { flex: none; display: grid; grid-template-columns: minmax(0, 8fr) minmax(0, 28fr); gap: 4px; align-items: center; }
+/* ACC-40 closed captioner: its settings two in a row, then the captions to the foot of the module. */
+.acc-set { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 6px; }
+.acc-set > .wbs-mod-grp { min-width: 0; }
+.acc-row { grid-template-columns: minmax(0, 8fr) minmax(0, 32fr); }
+.acc-set { flex: none; }
+.anc-log { scrollbar-color: #4a4f55 transparent; }

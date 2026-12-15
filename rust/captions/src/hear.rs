@@ -45,6 +45,7 @@ pub(crate) fn run(tx: SyncSender<(u64, Phrase)>) {
     let mut tries: Option<Instant> = None;
     let mut cutter = Cutter::default();
     let mut to16 = To16k::new(48_000);
+    let mut pass = Instant::now();
     while !wbs_common::is_shutting_down() {
         let now = GEN.load(Ordering::Acquire);
         if now != gen {
@@ -66,6 +67,7 @@ pub(crate) fn run(tx: SyncSender<(u64, Phrase)>) {
                         cursor = x.head().unwrap_or(0);
                         to16 = To16k::new(x.rate());
                         cutter = Cutter::default();
+                        pass = Instant::now();
                         out = open(out.take(), x.channels(), x.rate());
                         let mut g = lock(st());
                         (g.src_label, g.channels, g.rate) = (x.label(), x.channels(), x.rate());
@@ -82,15 +84,24 @@ pub(crate) fn run(tx: SyncSender<(u64, Phrase)>) {
         let (Some(head), len) = (x.head(), x.len().max(1)) else { r = None; continue };
         let mut n = (head + len - cursor) % len;
         if n == 0 {
+            pass = Instant::now();
             std::thread::sleep(Duration::from_millis(10));
             continue;
         }
-        if n > MAX_BLOCK * 4 {
-            cursor = (head + len - MAX_BLOCK) % len; // Too far behind: the live edge.
+        // A late caption is better than a missing word: it catches up from as far back as the ring safely holds.
+        if n > len / 5 * 4 {
+            cursor = (head + len - MAX_BLOCK) % len;
             n = MAX_BLOCK;
         }
         let n = n.min(MAX_BLOCK);
-        let block = x.read(cursor, n);
+        let block = x.read(cursor, n); // It waits here while the Tap sleeps (wbs_common::demand).
+        if pass.elapsed() > Duration::from_millis(1500) {
+            // It slept (nobody looks and SEND is off): what was said before and what comes now are not one phrase.
+            (cutter, to16, pass) = (Cutter::default(), To16k::new(x.rate()), Instant::now());
+            cursor = x.head().unwrap_or(0);
+            continue;
+        }
+        pass = Instant::now();
         cursor = (cursor + n) % len;
         let behind = ((head + len - cursor) % len) as f64 / x.rate().max(1) as f64;
         let at = wbs_common::now_f64() - behind;

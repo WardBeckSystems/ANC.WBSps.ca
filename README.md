@@ -1,10 +1,10 @@
 # ANC: SMPTE ST 2110-40 ancillary data
 
-ANC.WBSps.ca holds three Ward-Beck modules for ancillary data over IP (SMPTE ST 2110-40, the RFC 8331 RTP payload of
+ANC.WBSps.ca holds four Ward-Beck modules for ancillary data over IP (SMPTE ST 2110-40, the RFC 8331 RTP payload of
 ST 291-1 ANC packets).
 
 - The XTM shows them under **MOIP → ANC**.
-- The Ward-Beck Audio Tap runs them (`/api/anc`, crate `wbs-anc`).
+- The Ward-Beck Audio Tap runs them (`/api/anc`, crate `wbs-anc`; the captioner `/api/captions`, crate `wbs-captions`, in a process of its own).
 - The user asked for them (user, 2026-12-11: "an AnC data receiver module … and an anc data generator that generates
   a meta data payload over SMPTE ST 2110-40 payloads").
 
@@ -13,6 +13,7 @@ ST 291-1 ANC packets).
 | **ADG-40** ANC generator | Sends one RTP packet for each frame (PT 100, 90 kHz, TAI clock) to `239.40.<host octet 4>.1:5040`. Discovery announces it over SAP. Each packet carries ATC timecode, CEA-608 captions in a CEA-708 CDP, and the metadata text. The Tap refuses SEND while the install profile allows no transmitter. |
 | **ADC-40** ANC chat room | Me and five talkers, other people (issue #1). Each line is typed; ENTER sends it at once as one ANC packet (DID 50 / SDID 02) of metadata fields (sender, sequence, time, name, text) to `239.40.<host octet 4>.2:5040`, ten times in about 1 s. Each seat is set by an ANC address or a pointer to a flow, shows that person's lines and drops the repeats. Every line goes into the Tap's log and into `anc-chat.jsonl` beside it. Discovery announces the room over SAP. The Tap refuses CHAT and a line while the install profile allows no transmitter. Each talker's lines are also written as an MXL data flow (see MXL below), and a seat can listen to an MXL data flow on this machine. |
 | **ADR-40** ANC receiver | Joins an ST 2110-40 stream: a stream that Discovery heard, this Tap's own ADG-40, or a group and port. It shows the timecode, the captions, the metadata, and each DID/SDID with its line and count. It counts the errors: RTP sequence gaps, 10-bit parity, checksums, bad CDPs and short payloads. |
+| **ACC-40** ANC closed captioner | Speech to text: it listens to an MXL flow (new: the main bus) and writes what is said as closed captions, 1 to 10 s late. Each row (max. 32 characters) is ANC with the time that it was said. The XTM's loudness chart fades the rows in over its trace. See [Closed captions](#closed-captions). |
 
 What the ADG-40 sends:
 
@@ -42,6 +43,48 @@ A seat's address: `<group>[:<port>]` (an ANC address, port 5040 when left out), 
 data flow on this machine), `@own` / `THIS TAP` (this Tap's own room), `NONE`, or the Discovery key of an ST 2110-40
 stream. `/<sender>` after it (1 to 8 hex digits) keeps only that person's lines. My own address is
 `<my group>:5040/<my sender>` (`chat.addr`); it is the one to give the other people.
+
+## Closed captions
+
+The user asked for it (user, 2026-12-14: "build a rust audio to closed captions", "use an open source voice to text
+library in rust", "these can be a bit delayed", "a loudness anc overlay").
+
+```text
+INPUT (MXL flow) -> 16 kHz mono -> phrases -> Whisper -> rows of 32 characters -> ANC
+       \-> wbs-captions-audio (the same audio, sent on)
+```
+
+- **The recognizer** is OpenAI's open-source Whisper (MIT), run by [candle](https://github.com/huggingface/candle)
+  (Apache 2.0 / MIT), all in Rust, on the CPU: at most half the cores (max. 4), at a low priority. No audio leaves the
+  machine.
+- **The model** (TINY 151 MB, BASE 290 MB, SMALL 967 MB; English, or every language) is downloaded from
+  huggingface.co with `curl` the first time that CAPTION is on with it, checked by its SHA-256, and kept in
+  `models/whisper-<name>` beside the Tap's log.
+- **A phrase** ends after 0.6 s of quiet, or is cut at its quietest place after 9 s. Music and noise that Whisper is not
+  sure of give no row, but a sung line or a noisy place can give wrong words: it is a machine's hearing.
+- **Each row is ANC twice:** a timed record (DID 50 / SDID 02, the ADC-40's fields, NAME `CAPTIONS`, TIME = when it was
+  said, sent five times) and CEA-608 pairs in a CDP (DID 61 / SDID 01, 25 a second).
+- **Where it goes:** the MXL data flow `ACC-40 CAPTIONS` (when libmxl is installed), and while SEND is on also
+  `239.40.<host octet 4>.3:5040`, announced over SAP. The Tap refuses SEND while the install profile allows no
+  transmitter.
+- **Reception:** the Tap reads the MXL flow back. A row is `heard` (green) when its record came in, and only then does
+  the loudness chart show it.
+- The rows stay five minutes, in memory only. No text goes to the log or the disk.
+- With SEND off and no page open, the Tap sleeps and the captioner sleeps with it. SEND keeps the Tap awake.
+
+```
+GET  /api/captions   {enable, send, src, state, size, lang, rows: [{seq, at, end, heard, tc, text}], ...}
+POST /api/captions   {"enable": true, "send": false, "src": "<MXL flow>", "size": "tiny|base|small", "lang": "en", "clear": true}
+```
+
+| ACC-40 control | What it does |
+|---|---|
+| INPUT | The MXL flow that it listens to. The lamp is green while there is sound. |
+| WHISPER | OFF, DOWNLOAD %, LOADING, LISTENING, WRITING, or the fault. The tooltip gives the delay. |
+| MODEL, LANGUAGE | Lists. A larger model hears better and works harder. |
+| CAPTION | Speech to text on or off. |
+| SEND | The captions to the network too. |
+| CAPTIONS | The rows, newest at the foot, with the time that each was said (UTC). CLEAR takes them away. |
 
 ## Controls
 
@@ -149,12 +192,15 @@ The packets were written from RFC 8331, ST 12-2 and CEA-708 only. The
 | `rust/src/rx.rs` | The ADR-40 receiver: its state, the join and the read of each packet |
 | `rust/src/chat.rs` | The ADC-40 chat room: the line's UDW, the seats, the repeats, the log, the transcript and the MXL data flows |
 | `rust/src/store.rs` | The settings in `anc.json` |
-| `rust/src/st2110_40.rs` | The RFC 8331 writer and reader (10-bit words, parity, checksum, RTP), ATC and CDP |
+| `rust/wire/` | The wire format, a library that both crates use: the timed record, the CEA-608 pairs, the MXL grain |
+| `rust/captions/` | The ACC-40: `hear.rs` (audio), `cut.rs` (phrases), `stt.rs` (Whisper), `model.rs` (the download), `send.rs` (ANC out and back) |
+| `rust/wire/src/st2110_40.rs` | The RFC 8331 writer and reader (10-bit words, parity, checksum, RTP), ATC and CDP |
 | `rust/src/art.rs` | The moving ASCII art of the ART key |
 | `rust/src/plugin.rs` | The plugin for the Tap host: the route, the devices and the parameters |
 | `rust/build.rs` | Writes the plugin's endpoint catalogue |
 | `web/index.ts` | The face: the ADG-40, ADR-40 and ADC-40 modules and their clicks |
 | `web/anc.ts` | The face's state: the poll of `GET /api/anc` and the `POST`s |
+| `web/captions-face.ts`, `web/captions.ts` | The ACC-40 module, and its state (the loudness chart reads it too) |
 | `web/anc.css` | The face's styles |
 | `test/module-test.json` | The checks for `tools/module-test.mjs` (see [TEST.md](TEST.md)) |
 
