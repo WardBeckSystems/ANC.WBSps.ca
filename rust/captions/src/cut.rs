@@ -2,7 +2,7 @@
 //! Cuts the audio into phrases: 16 kHz mono in, one piece of audio for each phrase out, with the time it was said.
 //!
 //! - A phrase starts when the level rises above the room's noise and ends after END_S of quiet.
-//! - A phrase longer than MAX_S is cut at its quietest place in the last three seconds (between words).
+//! - A phrase longer than MAX_S is cut at its quietest place in the last two seconds (between words).
 //! - What is shorter than MIN_SPEECH_S (a click) is dropped.
 //!
 //! Why a separate file: the cutting is arithmetic with no clock and no thread, so the tests step it. Used by: hear.rs.
@@ -12,9 +12,9 @@ pub const RATE: usize = 16_000;
 /// The length of one look at the level: 30 ms.
 const FRAME: usize = RATE * 30 / 1000;
 /// Seconds of quiet that end a phrase, of audio kept before and after it, the longest phrase, the shortest speech.
-const END_S: f64 = 0.6;
+const END_S: f64 = 0.4;
 const PAD_S: f64 = 0.3;
-const MAX_S: f64 = 9.0;
+const MAX_S: f64 = 5.0;
 const MIN_SPEECH_S: f64 = 0.25;
 /// The level (dBFS) that is never speech, and how far speech stands above the noise (dB).
 const GATE_DB: f64 = -50.0;
@@ -31,6 +31,16 @@ pub struct Phrase {
     pub at: f64,
     pub end: f64,
     pub pcm: Vec<f32>,
+}
+
+impl Phrase {
+    /// Adds the phrase that came after this one, with the quiet between them (max. half a second).
+    pub fn join(&mut self, n: Phrase) {
+        let gap = (n.at - self.end).clamp(0.0, 0.5);
+        self.pcm.resize(self.pcm.len() + (gap * RATE as f64) as usize, 0.0);
+        self.pcm.extend_from_slice(&n.pcm);
+        self.end = n.end;
+    }
 }
 
 /// The cutter. Why: the audio comes in small blocks; the phrase is kept between them.
@@ -97,8 +107,8 @@ impl Cutter {
             return p;
         }
         if self.levels.len() >= frames(MAX_S) {
-            // The quietest 150 ms in the last three seconds.
-            let from = self.levels.len() - frames(3.0);
+            // The quietest 150 ms in the last two seconds.
+            let from = self.levels.len() - frames(2.0);
             let best = (from..self.levels.len() - 5).min_by(|a, b| {
                 let s = |i: usize| self.levels[i..i + 5].iter().sum::<f64>();
                 s(*a).total_cmp(&s(*b))
@@ -198,10 +208,10 @@ mod tests {
 
     #[test]
     fn long_speech_is_cut_at_a_quiet_place_and_nothing_is_lost() {
-        let a = [tone(1.0, 0.0), tone(7.5, 0.2), tone(0.3, 0.0005), tone(6.0, 0.2), tone(1.5, 0.0)].concat();
+        let a = [tone(1.0, 0.0), tone(4.0, 0.2), tone(0.3, 0.0005), tone(4.0, 0.2), tone(1.5, 0.0)].concat();
         let p = play(&a);
         assert_eq!(p.len(), 2);
-        assert!((p[0].end - 108.65).abs() < 0.2, "cut in the gap: {}", p[0].end);
+        assert!((p[0].end - 105.15).abs() < 0.2, "cut in the gap: {}", p[0].end);
         assert!((p[1].at - p[0].end).abs() < 1e-6, "the next begins where the first ended");
     }
 

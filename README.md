@@ -13,7 +13,7 @@ ST 291-1 ANC packets).
 | **ADG-40** ANC generator | Sends one RTP packet for each frame (PT 100, 90 kHz, TAI clock) to `239.40.<host octet 4>.1:5040`. Discovery announces it over SAP. Each packet carries ATC timecode, CEA-608 captions in a CEA-708 CDP, and the metadata text. The Tap refuses SEND while the install profile allows no transmitter. |
 | **ADC-40** ANC chat room | Me and five talkers, other people (issue #1). Each line is typed; ENTER sends it at once as one ANC packet (DID 50 / SDID 02) of metadata fields (sender, sequence, time, name, text) to `239.40.<host octet 4>.2:5040`, ten times in about 1 s. Each seat is set by an ANC address or a pointer to a flow, shows that person's lines and drops the repeats. Every line goes into the Tap's log and into `anc-chat.jsonl` beside it. Discovery announces the room over SAP. The Tap refuses CHAT and a line while the install profile allows no transmitter. Each talker's lines are also written as an MXL data flow (see MXL below), and a seat can listen to an MXL data flow on this machine. |
 | **ADR-40** ANC receiver | Joins an ST 2110-40 stream: a stream that Discovery heard, this Tap's own ADG-40, or a group and port. It shows the timecode, the captions, the metadata, and each DID/SDID with its line and count. It counts the errors: RTP sequence gaps, 10-bit parity, checksums, bad CDPs and short payloads. |
-| **ACC-40** ANC closed captioner | Speech to text: it listens to an MXL flow (new: the main bus) and writes what is said as closed captions, 1 to 10 s late. Each row (max. 32 characters) is ANC with the time that it was said. The XTM's loudness chart fades the rows in over its trace. See [Closed captions](#closed-captions). |
+| **ACC-40** ANC closed captioner | Speech to text: it listens to an MXL flow (new: the main bus) and writes what is said as closed captions, 1 to 6 s late. Each row (max. 32 characters) is ANC with the time that it was said. The XTM's loudness chart fades the rows in over its trace. See [Closed captions](#closed-captions). |
 
 What the ADG-40 sends:
 
@@ -60,8 +60,11 @@ INPUT (MXL flow) -> 16 kHz mono -> phrases -> Whisper -> rows of 32 characters -
 - **The model** (TINY 151 MB, BASE 290 MB, SMALL 967 MB; English, or every language) is downloaded from
   huggingface.co with `curl` the first time that CAPTION is on with it, checked by its SHA-256, and kept in
   `models/whisper-<name>` beside the Tap's log.
-- **A phrase** ends after 0.6 s of quiet, or is cut at its quietest place after 9 s. Music and noise that Whisper is not
+- **A phrase** ends after 0.4 s of quiet, or is cut at its quietest place after 5 s. Music and noise that Whisper is not
   sure of give no row, but a sung line or a noisy place can give wrong words: it is a machine's hearing.
+- **Speed:** BASE needs about 1 s for a phrase and SMALL about 3 s on a busy 6-core PC; TINY is the fastest and hears
+  worst. The decoder has a memory (`decoder.rs`), so each word costs one step. When it falls behind, it takes the phrases
+  that wait (up to 18 s) in one look.
 - **Each row is ANC twice:** a timed record (DID 50 / SDID 02, the ADC-40's fields, NAME `CAPTIONS`, TIME = when it was
   said, sent five times) and CEA-608 pairs in a CDP (DID 61 / SDID 01, 25 a second).
 - **Where it goes:** the MXL data flow `ACC-40 CAPTIONS` (when libmxl is installed), and while SEND is on also
@@ -193,7 +196,7 @@ The packets were written from RFC 8331, ST 12-2 and CEA-708 only. The
 | `rust/src/chat.rs` | The ADC-40 chat room: the line's UDW, the seats, the repeats, the log, the transcript and the MXL data flows |
 | `rust/src/store.rs` | The settings in `anc.json` |
 | `rust/wire/` | The wire format, a library that both crates use: the timed record, the CEA-608 pairs, the MXL grain |
-| `rust/captions/` | The ACC-40: `hear.rs` (audio), `cut.rs` (phrases), `stt.rs` (Whisper), `model.rs` (the download), `send.rs` (ANC out and back) |
+| `rust/captions/` | The ACC-40: `hear.rs` (audio), `cut.rs` (phrases), `stt.rs` (Whisper), `decoder.rs` (its words, one at a time), `model.rs` (the download), `send.rs` (ANC out and back) |
 | `rust/wire/src/st2110_40.rs` | The RFC 8331 writer and reader (10-bit words, parity, checksum, RTP), ATC and CDP |
 | `rust/src/art.rs` | The moving ASCII art of the ART key |
 | `rust/src/plugin.rs` | The plugin for the Tap host: the route, the devices and the parameters |

@@ -30,6 +30,7 @@ mod api;
 mod api_tests;
 pub mod body;
 pub mod cut;
+mod decoder;
 mod hear;
 mod model;
 mod plugin;
@@ -185,7 +186,7 @@ pub fn start() {
     }
     // The record's number starts from the clock. Why: a receiver drops a number that it has seen.
     lock(st()).seq = wbs_common::now_f64() as u32;
-    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    let (tx, rx) = std::sync::mpsc::sync_channel(16);
     let spawn = |name: &str, f: Box<dyn FnOnce() + Send>| { let _ = std::thread::Builder::new().name(name.into()).spawn(f); };
     spawn("captions-hear", Box::new(move || hear::run(tx)));
     spawn("captions-stt", Box::new(move || stt::run(rx)));

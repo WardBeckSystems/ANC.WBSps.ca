@@ -9,11 +9,12 @@
 //! Used by: lib.rs `start`.
 
 use crate::cut::{Phrase, RATE};
+use crate::decoder::Decoder;
 use crate::model::Model;
 use crate::{send, st, types::State, GEN};
-use candle_core::{Device, IndexOp, Tensor};
+use candle_core::{Device, Tensor};
 use candle_nn::VarBuilder;
-use candle_transformers::models::whisper::{self as whisper, audio, model::Whisper, Config};
+use candle_transformers::models::whisper::{self as whisper, audio, model::{AudioEncoder, Whisper}, Config};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
@@ -25,9 +26,13 @@ const MEL: &[u8] = include_bytes!("../assets/mel80.bytes");
 /// The least audio that Whisper looks at, seconds. Why: with less it repeats short phrases.
 const LEAST_S: f64 = 10.0;
 
+/// It takes the phrases that wait in one look, up to this many seconds.
+const CATCH_S: usize = 18;
+
 /// A loaded model.
 pub struct Ear {
-    net: Whisper,
+    sound: AudioEncoder,
+    words: Decoder,
     cfg: Config,
     tok: Tokenizer,
     mel: Vec<f32>,
@@ -48,7 +53,8 @@ impl Ear {
         let tok = Tokenizer::from_file(dir.join("tokenizer.json")).map_err(s)?;
         // SAFETY: the file is the Tap's own copy; nothing writes it after its download was checked (model.rs).
         let vb = unsafe { VarBuilder::from_mmaped_safetensors(&[dir.join("model.safetensors")], whisper::DTYPE, &Device::Cpu).map_err(s)? };
-        let net = Whisper::load(&vb, cfg.clone()).map_err(s)?;
+        let words = Decoder::load(vb.pp("model.decoder"), &cfg).map_err(s)?;
+        let sound = Whisper::load(&vb, cfg.clone()).map_err(s)?.encoder; // Its own decoder is let go.
         let id = |t: &str| tok.token_to_id(t).ok_or_else(|| format!("the tokenizer has no {t}"));
         let mut start = vec![id("<|startoftranscript|>")?];
         // The English models take no language.
@@ -60,7 +66,7 @@ impl Ear {
         let end = id("<|endoftext|>")?;
         let none = ["<|nospeech|>", "<|nocaptions|>"].iter().find_map(|t| tok.token_to_id(t));
         let mel = MEL.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
-        Ok(Ear { net, cfg, tok, mel, start, end, none })
+        Ok(Ear { sound, words, cfg, tok, mel, start, end, none })
     }
 
     /// Writes down what is said in `pcm` (16 kHz mono). Gives "" when it is not speech.
@@ -70,22 +76,22 @@ impl Ear {
         let len = mel.len() / self.cfg.num_mel_bins;
         let mel = Tensor::from_vec(mel, (1, self.cfg.num_mel_bins, len), &Device::Cpu).map_err(s)?;
         // Look at the phrase and a bit of silence, not at the whole 30 s: four times faster. An even count of frames.
-        let want = (((secs + 2.0).max(LEAST_S) * 100.0) as usize).min(len) & !1;
-        let enc = self.net.encoder.forward(&mel.narrow(2, 0, want).map_err(s)?, true).map_err(s)?;
+        let want = (((secs + 1.0).max(LEAST_S) * 100.0) as usize).min(len) & !1;
+        let enc = self.sound.forward(&mel.narrow(2, 0, want).map_err(s)?, true).map_err(s)?;
+        self.words.begin(&enc).map_err(s)?;
         let mut toks = self.start.clone();
         let (mut sure, mut none) = (0.0f64, 0.0f32);
         // Speech has at most some eight tokens a second: more is Whisper talking to itself.
         for i in 0..(secs * 8.0) as usize + 24 {
-            let x = Tensor::new(&toks[..], &Device::Cpu).and_then(|t| t.unsqueeze(0)).map_err(s)?;
-            let y = self.net.decoder.forward(&x, &enc, true).map_err(s)?;
+            let new = if i == 0 { &toks[..] } else { &toks[toks.len() - 1..] };
+            let y = self.words.step(new).map_err(s)?;
             let at = |p: usize| -> Result<Vec<f32>, String> {
-                let l = self.net.decoder.final_linear(&y.i((..1, p..p + 1)).map_err(s)?).map_err(s)?;
-                candle_nn::ops::softmax(&l.i((0, 0)).map_err(s)?, 0).and_then(|t| t.to_vec1()).map_err(s)
+                y.get(p).and_then(|l| candle_nn::ops::softmax(&l, 0)).and_then(|t| t.to_vec1()).map_err(s)
             };
             if i == 0 {
                 none = self.none.map_or(Ok(0.0), |n| at(0).map(|p| p[n as usize]))?;
             }
-            let p = at(toks.len() - 1)?;
+            let p = at(new.len() - 1)?;
             let (best, conf) = p.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map_or((self.end, 1.0), |(i, c)| (i as u32, *c));
             sure += (conf.max(1e-9) as f64).ln();
             if best == self.end {
@@ -136,7 +142,7 @@ fn pool() -> Option<rayon::ThreadPool> {
             #[cfg(target_os = "linux")]
             // SAFETY: only this thread's own priority (who 0 = the calling thread on Linux).
             unsafe {
-                libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+                libc::setpriority(libc::PRIO_PROCESS, 0, 5);
             }
         })
         .build().ok()
@@ -197,7 +203,16 @@ pub(crate) fn run(rx: Receiver<(u64, Phrase)>) {
         }
         set(State::Listening);
         let p = match rx.recv_timeout(Duration::from_millis(250)) {
-            Ok((g, p)) if g == gen => p,
+            Ok((g, mut p)) if g == gen => {
+                // What waits already goes with it. Why: a look at 20 s costs little more than a look at 3 s, so it catches up.
+                while p.pcm.len() < RATE * CATCH_S {
+                    match rx.try_recv() {
+                        Ok((g, n)) if g == gen => p.join(n),
+                        _ => break,
+                    }
+                }
+                p
+            }
             Ok(_) | Err(RecvTimeoutError::Timeout) => continue,
             Err(_) => return,
         };
@@ -235,6 +250,44 @@ mod tests {
         assert_eq!(clean(" And so my fellow. And so my fellow. And so my fellow."), "And so my fellow.");
         assert_eq!(clean("no no that is fine"), "no no that is fine");
         assert_eq!(clean(" ... . "), "");
+    }
+
+    /// The time of each size of phrase: as hears_speech, with the test name `how_fast`.
+    #[test]
+    #[ignore]
+    fn how_fast() {
+        let mut e = Ear::load(std::path::Path::new(&std::env::var("WBS_WHISPER").unwrap()), "en").unwrap();
+        let wav = std::fs::read(std::env::var("WBS_SPEECH").unwrap()).unwrap();
+        let pcm: Vec<f32> = wav[44..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+        let p = pool().unwrap();
+        for (a, b) in [(0.0, 2.2), (3.2, 4.6), (5.2, 7.8), (8.0, 11.0), (0.0, 11.0)] {
+            let t = std::time::Instant::now();
+            let x = p.install(|| e.hear(&pcm[(a * 16000.0) as usize..((b * 16000.0) as usize).min(pcm.len())])).unwrap();
+            eprintln!("{:.1} s said, {:?}: {x}", b - a, t.elapsed());
+        }
+    }
+
+    /// The decoder with a memory gives the same scores as candle's, which has none: needs WBS_WHISPER.
+    #[test]
+    #[ignore]
+    fn the_memory_changes_nothing() {
+        use candle_core::IndexOp;
+        let dir = std::path::PathBuf::from(std::env::var("WBS_WHISPER").unwrap());
+        let cfg: Config = serde_json::from_str(&std::fs::read_to_string(dir.join("config.json")).unwrap()).unwrap();
+        let vb = unsafe { VarBuilder::from_mmaped_safetensors(&[dir.join("model.safetensors")], whisper::DTYPE, &Device::Cpu).unwrap() };
+        let (mut old, mut new) = (Whisper::load(&vb, cfg.clone()).unwrap(), Decoder::load(vb.pp("model.decoder"), &cfg).unwrap());
+        let sound = Tensor::randn(0f32, 1.0, (1, 300, cfg.d_model), &Device::Cpu).unwrap();
+        let toks = [50257u32, 50362, 843, 523, 616, 5891];
+        new.begin(&sound).unwrap();
+        new.step(&toks[..2]).unwrap();
+        for i in 2..toks.len() {
+            let a = new.step(&toks[i..i + 1]).unwrap().i(0).unwrap();
+            let x = Tensor::new(&toks[..i + 1], &Device::Cpu).unwrap().unsqueeze(0).unwrap();
+            let y = old.decoder.forward(&x, &sound, true).unwrap();
+            let b = old.decoder.final_linear(&y.i((..1, i..i + 1)).unwrap()).unwrap().i((0, 0)).unwrap();
+            let far = (a - b).unwrap().abs().unwrap().max(0).unwrap().to_scalar::<f32>().unwrap();
+            assert!(far < 0.02, "word {i}: {far}");
+        }
     }
 
     /// The real model on real speech: `WBS_WHISPER=<model folder> WBS_SPEECH=<16 kHz mono 16-bit wav> cargo test … -- --ignored`.
