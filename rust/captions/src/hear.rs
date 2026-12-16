@@ -3,7 +3,6 @@
 //!
 //! Why a separate file: the audio must run on while the recognizer thinks. Used by: lib.rs `start`.
 
-use crate::cut::{Cutter, To16k};
 use crate::{st, Job, types::State, AUDIO_FLOW, GEN};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{SyncSender, TrySendError};
@@ -11,6 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wbs_mxl::{engine, MxlFlow};
 use wbs_rackio::{lock, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
+use wbs_speech::cut::{Cutter, To16k};
 
 /// The audio sent on, with its width and rate. Why: a new width or rate needs a new flow.
 struct Out(Arc<MxlFlow>, usize, u32);
@@ -118,7 +118,7 @@ pub(crate) fn run(tx: SyncSender<Job>) {
             continue; // No model yet: nothing to hand over.
         }
         for p in phrases {
-            if let Err(TrySendError::Full(_)) = tx.try_send(Job { gen, who: None, p }) {
+            if let Err(TrySendError::Full(_)) = tx.try_send(Job { gen, p }) {
                 lock(st()).dropped += 1; // The recognizer is too slow for this model: the newest audio counts.
             }
         }

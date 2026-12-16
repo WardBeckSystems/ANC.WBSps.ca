@@ -13,7 +13,6 @@
     "enable",
     "error",
     "id",
-    "intercom",
     "lag_s",
     "lang",
     "langs",
@@ -98,10 +97,6 @@
       "items": {
         "type": "string"
       }
-    },
-    "intercom": {
-      "description": "The intercom is written down too (each turret, panel and line while it talks).",
-      "type": "boolean"
     },
     "lag_s": {
       "description": "How long after its last word the last phrase was written, seconds.",

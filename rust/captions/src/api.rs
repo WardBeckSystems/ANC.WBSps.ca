@@ -3,13 +3,13 @@
 //!
 //! Why a separate file: the API reads and changes the state, but touches no audio. Used by: lib.rs, plugin.rs.
 
-use crate::body::{parse, CaptionsPost, LANGS, SIZES};
-use crate::model::Model;
+use crate::body::{parse, CaptionsPost};
 use crate::{save, send, st, types, Caps, AUDIO_FLOW, GEN};
 use serde_json::{json, Map, Value};
 use std::sync::atomic::Ordering;
 use wbs_plugin::services;
 use wbs_rackio::lock;
+use wbs_speech::{model::Model, LANGS, SIZES};
 
 /// Gives unix seconds as UTC hh:mm:ss. Why: the face and the chart show when a row was said.
 fn tc(at: f64) -> String {
@@ -44,7 +44,6 @@ pub(crate) fn reply(g: &Caps, mxl: bool) -> types::Captions {
         models: SIZES.iter().map(|s| { let m = Model::of(s, &g.lang); types::CaptionModel { size: (*s).into(), mb: (m.bytes / 1_000_000) as u32, here: m.here() } }).collect(),
         lang: g.lang.clone(),
         langs: LANGS.iter().map(|s| (*s).into()).collect(),
-        intercom: g.intercom,
         lag_s: (g.lag_s * 10.0).round() / 10.0,
         dropped: g.dropped,
         audio_flow: AUDIO_FLOW.into(),
@@ -104,9 +103,6 @@ pub(crate) fn apply(g: &mut Caps, b: CaptionsPost) {
     }
     if let Some(on) = b.send {
         g.send = on;
-    }
-    if let Some(on) = b.intercom {
-        g.intercom = on;
     }
     if b.clear == Some(true) {
         g.rows.clear();

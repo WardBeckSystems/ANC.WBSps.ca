@@ -3,7 +3,7 @@
 //!
 //! Why: candle's own decoder reads the whole sentence again for each word, so a caption of 30 words cost 15 times the
 //! work. Here each layer keeps the keys and values of the words so far, and those of the sound (made one time for each
-//! phrase). The numbers are the same (test `the_memory_changes_nothing` in stt.rs). Used by: stt.rs.
+//! phrase). The numbers are the same (test `the_memory_changes_nothing` in whisper.rs). Used by: whisper.rs.
 
 use candle_core::{Device, Result, Tensor, D};
 use candle_nn::{embedding, layer_norm, linear, linear_no_bias, ops::softmax_last_dim, Embedding, LayerNorm, Linear, Module, VarBuilder};

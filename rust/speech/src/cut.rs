@@ -5,7 +5,7 @@
 //! - A phrase longer than MAX_S is cut at its quietest place in the last two seconds (between words).
 //! - What is shorter than MIN_SPEECH_S (a click) is dropped.
 //!
-//! Why a separate file: the cutting is arithmetic with no clock and no thread, so the tests step it. Used by: hear.rs.
+//! Why a separate file: the cutting is arithmetic with no clock and no thread, so the tests step it. Used by: each captioner.
 
 /// The rate that Whisper hears.
 pub const RATE: usize = 16_000;

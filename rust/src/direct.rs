@@ -1,7 +1,7 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! Lines that go to somebody: what a person of the intercom types or says goes to the people that they talk to.
 //!
-//! - POST /api/anc {say: {id, to, text}}: what Whisper wrote down of a talker (the ACC-40's ears.rs), spoken.
+//! - POST /api/anc {say: {id, to, text}}: what Whisper wrote down of a talker (their C303, Captioner.WBSps.ca), spoken.
 //! - A typed reply of a panel (panels.rs) with no `to`: whom the panel talks to now (GET /api/coms/talk); nobody: the
 //!   whole room.
 //!
@@ -72,7 +72,7 @@ pub(crate) fn pieces(text: &str, max: usize) -> Vec<String> {
     out
 }
 
-/// Applies `say` of POST /api/anc: {id, to: [ids], text, name?}. Why: the ACC-40 gives each phrase of the intercom.
+/// Applies `say` of POST /api/anc: {id, to: [ids], text, name?}. Why: each C303 gives the phrases of its talker.
 pub(crate) fn say(o: &Map<String, Value>) -> Result<(), String> {
     let s = |k: &str| o.get(k).and_then(Value::as_str).unwrap_or_default().trim();
     let id = s("id").to_ascii_lowercase();

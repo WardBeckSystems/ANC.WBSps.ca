@@ -1,22 +1,20 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The Whisper model on the disk: where it is, and its one download from Hugging Face (openai/whisper-…).
 //!
-//! - Downloaded the first time that the captioner is switched on with that model, then kept beside the Tap's log
+//! - Downloaded the first time that a captioner needs it, then kept beside the Tap's log
 //!   (models/whisper-<name>). Nothing is sent: it is a plain file download with `curl` (part of Linux, macOS and
 //!   Windows 10). Why not a Rust client: the Tap has no TLS of its own.
 //! - The weights are checked against their SHA-256 before they are used.
 //!
-//! Used by: stt.rs (the load), api.rs (the list of the models).
+//! Used by: each recognizer (the load) and its API (the list of the models).
 
-use crate::st;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use wbs_rackio::lock;
 
 /// A model: its name, the size and the SHA-256 of its weights.
-pub(crate) struct Model {
+pub struct Model {
     pub size: &'static str,
     pub english: bool,
     pub bytes: u64,
@@ -24,7 +22,7 @@ pub(crate) struct Model {
 }
 
 /// The models: three sizes, each for English only and for every language.
-pub(crate) const MODELS: [Model; 6] = [
+pub const MODELS: [Model; 6] = [
     Model { size: "tiny", english: true, bytes: 151_060_136, sha: "db59695928ded6043adaef491a53ef4e12da9611184d77c53baa691a60b958ad" },
     Model { size: "tiny", english: false, bytes: 151_061_672, sha: "7ebd0e69e78190ffe1438491fa05cc1f5c1aa3a4c4db3bc1723adbb551ea2395" },
     Model { size: "base", english: true, bytes: 290_401_888, sha: "d4dd5542fd6a1d35639e21384238f3bfe6c557c849d392b5905d33ee29e71db5" },
@@ -51,11 +49,22 @@ impl Model {
         let d = self.dir();
         ["config.json", "tokenizer.json"].iter().all(|f| d.join(f).is_file()) && std::fs::metadata(d.join("model.safetensors")).is_ok_and(|m| m.len() == self.bytes)
     }
-    /// Downloads what is missing. `go` is asked while it runs: false stops it. Writes the progress into the state.
-    pub fn fetch(&self, go: &dyn Fn() -> bool) -> Result<(), String> {
+    /// Downloads what is missing. `go` is asked while it runs: false stops it. Tells `progress` how much there is, 0 to 1.
+    /// One download at a time: each recognizer is its own process, and two would write into one file.
+    pub fn fetch(&self, go: &dyn Fn() -> bool, progress: &dyn Fn(f64)) -> Result<(), String> {
         let dir = self.dir();
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        wbs_log::info("captions", &format!("downloading whisper-{} ({} MB) from huggingface.co", self.name(), self.bytes / 1_000_000));
+        let gate = std::fs::File::create(dir.join("download.lock")).map_err(|e| e.to_string())?;
+        while gate.try_lock().is_err() {
+            if !go() {
+                return Err(String::new());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        if self.here() {
+            return Ok(()); // Another recognizer fetched it while this one waited.
+        }
+        wbs_log::info("speech", &format!("downloading whisper-{} ({} MB) from huggingface.co", self.name(), self.bytes / 1_000_000));
         for f in ["config.json", "tokenizer.json", "model.safetensors"] {
             let to = dir.join(f);
             let part = dir.join(format!("{f}.part"));
@@ -77,7 +86,7 @@ impl Model {
                 }
                 if f == "model.safetensors" {
                     let n = std::fs::metadata(&part).map_or(0, |m| m.len());
-                    lock(st()).progress = n as f64 / self.bytes as f64;
+                    progress(n as f64 / self.bytes as f64);
                 }
                 std::thread::sleep(std::time::Duration::from_millis(300));
             };

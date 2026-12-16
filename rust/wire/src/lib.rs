@@ -10,6 +10,7 @@
 //! depends on another plugin (Tap host/tests/modular.rs).
 
 pub mod dest;
+pub mod queue;
 pub mod st2110_40;
 
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};

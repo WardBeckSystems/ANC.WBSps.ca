@@ -196,7 +196,9 @@ The packets were written from RFC 8331, ST 12-2 and CEA-708 only. The
 | `rust/src/chat.rs` | The ADC-40 chat room: the line's UDW, the seats, the repeats, the log, the transcript and the MXL data flows |
 | `rust/src/store.rs` | The settings in `anc.json` |
 | `rust/wire/` | The wire format, a library that both crates use: the timed record, the CEA-608 pairs, the MXL grain |
-| `rust/captions/` | The ACC-40: `hear.rs` (audio), `cut.rs` (phrases), `stt.rs` (Whisper), `decoder.rs` (its words, one at a time), `model.rs` (the download), `send.rs` (ANC out and back) |
+| `rust/captions/` | The ACC-40: `hear.rs` (audio), `stt.rs` (its loop), `send.rs` (ANC out and back). It writes down one flow; the intercom has the C303s ([Captioner](https://github.com/WardBeckSystems/Captioner.WBSps.ca)) |
+| `rust/speech/` | Speech to text as a library, for the ACC-40 and each C303: `cut.rs` (phrases), `whisper.rs`, `decoder.rs` (its words, one at a time), `model.rs` (the download), `rows.rs` (caption rows) |
+| `rust/wire/` `queue.rs` | What a captioner has to send: timed records and CEA-608, 25 times a second |
 | `rust/wire/src/st2110_40.rs` | The RFC 8331 writer and reader (10-bit words, parity, checksum, RTP), ATC and CDP |
 | `rust/src/art.rs` | The moving ASCII art of the ART key |
 | `rust/src/plugin.rs` | The plugin for the Tap host: the route, the devices and the parameters |

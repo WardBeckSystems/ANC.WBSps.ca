@@ -7,16 +7,9 @@ license-file.workspace = true
 publish.workspace = true
 
 [dependencies]
-# Whisper in pure Rust (Hugging Face candle, Apache-2.0 / MIT) and its tokenizer
-candle-core = "0.11"
-candle-nn = "0.11"
-candle-transformers = "0.11"
-tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
-rayon = "1"
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
 wbs-anc-wire.workspace = true
 wbs-common.workspace = true
 wbs-log.workspace = true
@@ -25,9 +18,7 @@ wbs-net.workspace = true
 wbs-plugin.workspace = true
 wbs-rackio.workspace = true
 wbs-sdp.workspace = true
-
-[target.'cfg(unix)'.dependencies]
-libc.workspace = true
+wbs-speech.workspace = true
 
 [build-dependencies]
 wbs-plugin-build.workspace = true

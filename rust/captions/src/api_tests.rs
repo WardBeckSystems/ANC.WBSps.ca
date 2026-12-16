@@ -25,7 +25,7 @@ fn post_schema_is_current() {
 
 #[test]
 fn typed_body_parses_back_and_a_bad_key_fails_whole() {
-    let full = body::CaptionsPost { enable: Some(true), send: Some(false), src: Some("wbs-x".into()), size: Some("small".into()), lang: Some("fr".into()), intercom: Some(false), clear: Some(true) };
+    let full = body::CaptionsPost { enable: Some(true), send: Some(false), src: Some("wbs-x".into()), size: Some("small".into()), lang: Some("fr".into()), clear: Some(true) };
     for b in [full, body::CaptionsPost::default()] {
         let v = serde_json::to_value(&b).unwrap();
         assert_eq!(body::parse(v.as_object().unwrap()).as_ref(), Ok(&b), "{v}");
@@ -38,11 +38,9 @@ fn typed_body_parses_back_and_a_bad_key_fails_whole() {
 
 #[test]
 fn rows_are_cea608_rows_in_time_and_go_after_five_minutes() {
-    assert_eq!(rows_of(""), Vec::<String>::new());
-    assert_eq!(rows_of(&"x".repeat(40)), ["x".repeat(32), "x".repeat(8)]);
     let mut g = Caps::default();
     let r = g.say(100.0, 110.0, "the quick brown fox jumps over the lazy dog and then it goes on for a third row");
-    assert!(r.len() == 3 && r.iter().all(|r| r.text.chars().count() <= ROW));
+    assert!(r.len() == 3 && r.iter().all(|r| r.text.chars().count() <= wbs_speech::rows::ROW));
     assert!(r[0].at == 100.0 && r.windows(2).all(|w| w[0].end == w[1].at) && (r[2].end - 110.0).abs() < 1e-6);
     g.purge(410.1);
     assert_eq!(g.rows.len(), 0);

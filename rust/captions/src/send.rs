@@ -2,7 +2,7 @@
 //! The ANC transmitter: each caption row as ancillary data, and its reception.
 //!
 //! - A timed record (DID 50 / SDID 02, the ADC-40's format): SENDER, SEQ, TIME (UTC ms: when the row was said), NAME
-//!   "CAPTIONS", TEXT. It goes REPEATS times, so that a lost packet does not lose the row.
+//!   "CAPTIONS", TEXT. It goes five times (wbs_anc_wire::queue), so that a lost packet does not lose the row.
 //! - The CEA-608 pairs of the row in a CDP (DID 61 / SDID 01), one pair each 40 ms (25 a second).
 //! - Both go to an MXL data flow on this machine (it needs libmxl), and while SEND is on to 239.40.<octet 4>.3:5040.
 //! - The MXL flow is read back: a row is `heard` when its record came in. The loudness chart shows receptions.
@@ -11,30 +11,22 @@
 
 use crate::{st, Row};
 use serde_json::json;
-use std::collections::VecDeque;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use wbs_anc_wire::st2110_40::{self as anc, AncPacket, Rate};
-use wbs_anc_wire::{caption_burst, decode, encode, grain_of, grain_packets, out_socket, Msg, DEFAULT_PORT, FPS, PT};
+use wbs_anc_wire::queue::Queue;
+use wbs_anc_wire::st2110_40 as anc;
+use wbs_anc_wire::{decode, grain_of, grain_packets, out_socket, Msg, DEFAULT_PORT, FPS, PT};
 use wbs_plugin::services;
 use wbs_rackio::lock;
 
 /// The pace: one CDP of 25 a second.
 const TICK: Duration = Duration::from_millis(40);
-/// How many times each record goes, and each how many ticks.
-const REPEATS: u8 = 5;
-const EACH: u64 = 3;
 /// The name in the record. Why: a chat seat that listens to the captions shows it.
 pub(crate) const NAME: &str = "CAPTIONS";
 
-/// What waits to go out: the records (with the sends left) and the CEA-608 pairs.
-#[derive(Default)]
-struct Queue {
-    records: VecDeque<(Msg, u8)>,
-    pairs: VecDeque<[u8; 2]>,
-}
-static QUEUE: Mutex<Queue> = Mutex::new(Queue { records: VecDeque::new(), pairs: VecDeque::new() });
+/// What waits to go out.
+static QUEUE: Mutex<Queue> = Mutex::new(Queue::new());
 
 /// Gives 239.40.<host octet 4>.3: beside the ADG-40's .1 and the ADC-40's .2.
 pub(crate) fn group() -> Ipv4Addr {
@@ -61,30 +53,7 @@ fn record(r: &Row) -> Msg {
 /// Queues rows to go out.
 pub(crate) fn say(rows: &[Row]) {
     let mut q = lock(&QUEUE);
-    for r in rows {
-        q.records.push_back((record(r), REPEATS));
-        q.pairs.extend(caption_burst(&r.text));
-    }
-}
-
-impl Queue {
-    /// Gives the ANC packets of this tick (none: nothing to say).
-    fn tick(&mut self, n: u64, cdp_seq: &mut u16) -> Vec<AncPacket> {
-        let mut out = Vec::new();
-        if let Some(pair) = self.pairs.pop_front() {
-            out.push(AncPacket { c: false, line: 10, hoffset: 0, stream: None, did: anc::CDP_DID, sdid: anc::CDP_SDID, udw: anc::cdp(Rate { num: 25, den: 1 }, *cdp_seq, pair) });
-            *cdp_seq = cdp_seq.wrapping_add(1);
-        }
-        if n.is_multiple_of(EACH) {
-            // At most three records in one frame: the packet stays below an Ethernet frame.
-            for (m, left) in self.records.iter_mut().take(3) {
-                out.push(AncPacket { c: false, line: 12, hoffset: 0, stream: None, did: anc::TEXT_DID, sdid: anc::CHAT_SDID, udw: encode(m) });
-                *left -= 1;
-            }
-            self.records.retain(|(_, left)| *left > 0);
-        }
-        out
-    }
+    rows.iter().for_each(|r| q.push(record(r)));
 }
 
 /// Marks the rows whose records are in a grain as heard at `now`. Why: the chart shows what was received, not what was sent.
@@ -101,7 +70,7 @@ pub(crate) fn run() {
     let key = format!("acc40:{}", wbs_net::host_v4());
     let ssrc = sender();
     let me = sender();
-    let (mut seq, mut cdp_seq, mut n) = (0u16, 0u16, 0u64);
+    let (mut seq, mut n) = (0u16, 0u64);
     let mut sock = None;
     let mut last = 0u64;
     let mut told = Instant::now() - Duration::from_secs(60);
@@ -114,12 +83,12 @@ pub(crate) fn run() {
         }
         let (enable, send) = { let g = lock(st()); (g.enable, g.send) };
         if !enable {
-            *lock(&QUEUE) = Queue::default();
+            lock(&QUEUE).clear();
             sock = None;
             std::thread::sleep(Duration::from_millis(200));
             continue;
         }
-        let pkts = lock(&QUEUE).tick(n, &mut cdp_seq);
+        let pkts = lock(&QUEUE).tick();
         if !pkts.is_empty() {
             let grain = grain_of(&pkts);
             if services::mxl_sdk().sdk_loaded() {
@@ -206,13 +175,10 @@ mod tests {
         let rows = caps.say(1_797_300_000.5, 1_797_300_004.5, "ask not what your country can do for you, ask what you can do");
         assert_eq!(rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["ask not what your country can do", "for you, ask what you can do"]);
         let mut q = Queue::default();
-        for r in &rows {
-            q.records.push_back((record(r), REPEATS));
-            q.pairs.extend(caption_burst(&r.text));
-        }
-        let (mut cdp, mut times, mut pairs) = (0, 0, Vec::new());
-        for n in 0..200 {
-            let pkts = q.tick(n, &mut cdp);
+        rows.iter().for_each(|r| q.push(record(r)));
+        let (mut times, mut pairs) = (0, Vec::new());
+        for _ in 0..200 {
+            let pkts = q.tick();
             if pkts.is_empty() {
                 continue;
             }
@@ -227,7 +193,7 @@ mod tests {
             }
             hear(&mut caps, &grain, sender(), 1_797_300_006.0);
         }
-        assert_eq!(times, REPEATS as usize);
+        assert_eq!(times, wbs_anc_wire::queue::REPEATS as usize);
         assert!(caps.rows.iter().all(|r| r.heard == 1_797_300_006.0));
         let text: String = pairs.iter().flatten().map(|b| (b & 0x7F) as char).filter(|c| c.is_ascii_graphic() || *c == ' ').collect();
         assert!(text.contains("ask not what your country can do"), "{text}");

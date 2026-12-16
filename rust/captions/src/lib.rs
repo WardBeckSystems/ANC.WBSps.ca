@@ -6,7 +6,7 @@
 //! can fade in on the time line as anc receptions with the time stamp", "a loudness anc overlay").
 //!
 //! ```text
-//!   INPUT (an MXL flow) ─► hear.rs: 16 kHz mono ─► cut.rs: phrases ─► stt.rs: Whisper ─► rows of 32 characters
+//!   INPUT (an MXL flow) ─► hear.rs: 16 kHz mono ─► phrases ─► stt.rs: Whisper ─► rows of 32 characters
 //!        └► wbs-captions-audio (the same audio, sent on)                                   │
 //!   ANC: send.rs: each row as a timed record (50 / 02, TIME = when it was said) and as CEA-608 (61 / 01)
 //!        ├► an MXL data flow (video/smpte291), always while it is on, and read back: that is a reception
@@ -14,16 +14,16 @@
 //! ```
 //!
 //! The recognizer is OpenAI's open-source Whisper on candle (Hugging Face), all in Rust. It runs on this machine: no
-//! audio leaves it. The model is fetched once, when the captioner is first switched on (model.rs).
+//! audio leaves it. The model is fetched once, when the captioner is first switched on (wbs-speech model.rs).
 //!
-//! The same recognizer writes down the intercom (ears.rs): each turret, panel and line while it talks, to the people
-//! that it talks to.
+//! The intercom is not its job: each turret, panel and line has a C303 of its own (Captioner.WBSps.ca). Both are built
+//! on the library wbs-speech (rust/speech).
 //!
 //! The rows are kept for five minutes (the analyzers' rule), in memory only: no transcript goes to the disk or the log.
 //!
 //! ```text
 //! GET  /api/captions
-//! POST /api/captions {enable?, send?, src?, size?, lang?, clear?, intercom?}
+//! POST /api/captions {enable?, send?, src?, size?, lang?, clear?}
 //! ```
 //!
 //! Why a crate of its own beside wbs-anc: the recognizer is large and runs in its own process (host/racks.toml).
@@ -32,11 +32,7 @@ mod api;
 #[cfg(test)]
 mod api_tests;
 pub mod body;
-pub mod cut;
-mod decoder;
-mod ears;
 mod hear;
-mod model;
 mod plugin;
 mod send;
 mod stt;
@@ -49,14 +45,13 @@ use std::collections::VecDeque;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Mutex, OnceLock};
 use wbs_rackio::lock;
+use wbs_speech::{cut, rows::timed};
 
 /// The MXL flow of the audio sent on. Why: the API, the worker and the path must agree.
 pub const AUDIO_FLOW: &str = "wbs-captions-audio";
 /// The input of a new captioner: the bus that the XTM's meters listen to. Why: the rows then stand under the same
 /// sound on the loudness chart.
 pub const MAIN: &str = "wbs-flow-master-stereo";
-/// The longest row: a CEA-608 row.
-pub const ROW: usize = 32;
 /// The seconds that a row is kept. Why: no analyzer keeps more than five minutes (user, 2026-12-05).
 pub const KEEP_S: f64 = 300.0;
 
@@ -77,8 +72,6 @@ pub(crate) struct Caps {
     pub src: String,
     pub size: String,
     pub lang: String,
-    /// The intercom's ears (ears.rs) are on.
-    pub intercom: bool,
     // live
     pub src_label: String,
     pub channels: usize,
@@ -99,7 +92,7 @@ pub(crate) struct Caps {
 impl Default for Caps {
     fn default() -> Caps {
         Caps {
-            enable: false, send: false, src: MAIN.into(), size: "base".into(), lang: "en".into(), intercom: true, src_label: String::new(), channels: 0, rate: 0,
+            enable: false, send: false, src: MAIN.into(), size: "base".into(), lang: "en".into(), src_label: String::new(), channels: 0, rate: 0,
             peak: 0.0, state: types::State::Off, progress: 0.0, error: String::new(), lag_s: 0.0, dropped: 0, rows: VecDeque::new(),
             seq: 0, anc_flow: String::new(), anc_error: String::new(), sent: 0,
         }
@@ -115,16 +108,10 @@ impl Caps {
     }
     /// Adds the rows of one phrase said from `at` to `end`, and gives them. Why: the sender takes them.
     pub fn say(&mut self, at: f64, end: f64, text: &str) -> Vec<Row> {
-        let cut = rows_of(text);
-        let total: usize = cut.iter().map(|r| r.chars().count() + 1).sum::<usize>().max(1);
-        let mut done = 0;
         let mut out = Vec::new();
-        for text in cut {
-            let t = |n: usize| at + (end - at) * n as f64 / total as f64;
-            let n = text.chars().count() + 1;
+        for (at, end, text) in timed(at, end, text) {
             self.seq = self.seq.wrapping_add(1);
-            let r = Row { seq: self.seq, at: t(done), end: t(done + n), heard: 0.0, text };
-            done += n;
+            let r = Row { seq: self.seq, at, end, heard: 0.0, text };
             self.rows.push_back(r.clone());
             out.push(r);
         }
@@ -132,35 +119,9 @@ impl Caps {
     }
 }
 
-/// Cuts a text into rows of at most ROW characters, between words (a longer word is cut).
-///
-/// Why: a row is one CEA-608 row and one timed record, so that each stands at its own time.
-pub fn rows_of(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut row = String::new();
-    for word in text.split_whitespace() {
-        let mut word: Vec<char> = word.chars().collect();
-        if !row.is_empty() && row.chars().count() + 1 + word.len() > ROW {
-            out.push(std::mem::take(&mut row));
-        }
-        while word.len() > ROW {
-            out.push(word.drain(..ROW).collect());
-        }
-        if !row.is_empty() {
-            row.push(' ');
-        }
-        row.extend(word);
-    }
-    if !row.is_empty() {
-        out.push(row);
-    }
-    out
-}
-
-/// A phrase for the recognizer: of the INPUT (`gen` tells if it is still the same one), or of a talker of the intercom.
+/// A phrase of the INPUT for the recognizer. `gen` tells if it is still the same input.
 pub(crate) struct Job {
     pub gen: u64,
-    pub who: Option<ears::Talk>,
     pub p: cut::Phrase,
 }
 
@@ -184,7 +145,7 @@ fn file() -> std::path::PathBuf {
 
 /// Saves the settings (never the text). Why: they stay after a restart of the Tap.
 pub(crate) fn save() {
-    let v = { let g = lock(st()); json!({"enable": g.enable, "send": g.send, "src": g.src, "size": g.size, "lang": g.lang, "intercom": g.intercom}) };
+    let v = { let g = lock(st()); json!({"enable": g.enable, "send": g.send, "src": g.src, "size": g.size, "lang": g.lang}) };
     if let Err(e) = std::fs::write(file(), v.to_string()) {
         wbs_log::warn("captions", &format!("could not save {}: {e}", file().display()));
     }
@@ -201,9 +162,7 @@ pub fn start() {
     lock(st()).seq = wbs_common::now_f64() as u32;
     let (tx, rx) = std::sync::mpsc::sync_channel(32);
     let spawn = |name: &str, f: Box<dyn FnOnce() + Send>| { let _ = std::thread::Builder::new().name(name.into()).spawn(f); };
-    let tx2 = tx.clone();
     spawn("captions-hear", Box::new(move || hear::run(tx)));
-    spawn("captions-ears", Box::new(move || ears::run(tx2)));
     spawn("captions-stt", Box::new(move || stt::run(rx)));
     spawn("captions-anc", Box::new(send::run));
 }

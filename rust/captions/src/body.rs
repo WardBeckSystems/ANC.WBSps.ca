@@ -7,10 +7,7 @@
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::{Map, Value};
-
-/// The model sizes, and the languages that the face offers (Whisper's own codes). Why: `parse` takes no others.
-pub const SIZES: [&str; 3] = ["tiny", "base", "small"];
-pub const LANGS: [&str; 12] = ["en", "fr", "es", "de", "it", "pt", "nl", "sv", "pl", "uk", "ja", "zh"];
+use wbs_speech::{LANGS, SIZES};
 
 /// The POST /api/captions body.
 #[derive(Serialize, JsonSchema, Debug, PartialEq, Clone, Default)]
@@ -33,9 +30,6 @@ pub struct CaptionsPost {
     /// Take the rows away.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clear: Option<bool>,
-    /// Write down the intercom: each turret, panel and line while it talks, for the people that it talks to.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub intercom: Option<bool>,
 }
 
 /// Reads a POST body, whole, before anything changes.
@@ -46,5 +40,5 @@ pub fn parse(d: &Map<String, Value>) -> Result<CaptionsPost, String> {
         Some(s) if !of.contains(&s.as_str()) => Err(format!("{k} must be one of {}", of.join(", "))),
         s => Ok(s),
     };
-    Ok(CaptionsPost { enable: flag("enable")?, send: flag("send")?, src: text("src")?, size: one("size", &SIZES)?, lang: one("lang", &LANGS)?, clear: flag("clear")?, intercom: flag("intercom")? })
+    Ok(CaptionsPost { enable: flag("enable")?, send: flag("send")?, src: text("src")?, size: one("size", &SIZES)?, lang: one("lang", &LANGS)?, clear: flag("clear")? })
 }
