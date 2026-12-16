@@ -48,7 +48,8 @@
 //! - POST /api/anc: {gen: {enable, name, caption, text, art, meters, tc, cc, meta, group, port}} | {rx: {enable, src, group, port, clear}}
 //!   | {chat: {enable, name, line, clear, mxl, seats: [{addr, src, sender, name, group, port} | null, …]}}
 //!   | {panels: {stn1…8|pnl1…8: {addr?, src?, sender?, line?, name?}}} (line: a reply to the group, under `name`)
-//! - GET  /api/anc/panels: {panels: {stn1: {text, from, kind, …}, …}, sources}; ?panel=stn4: that one with its history
+//! - GET  /api/anc/panels: {panels: {stn1: {text, from, kind, …}, …}, sources}; ?panel=stn4: that one with its history;
+//!   ?panel=all: {connected, of, subscriptions, lines}, the ADR-40's log of every turret and panel
 
 pub mod art;
 mod chat;

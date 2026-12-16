@@ -672,6 +672,12 @@ pub(crate) fn reply(sender: u32, name: &str, text: &str, mark: &Mark) -> (Line, 
     (l, udw)
 }
 
+/// Gives if the room is on, and the lines that it keeps. Why: the ADR-40's log (panels.rs) has the room's lines too.
+pub(crate) fn heard_lines() -> (bool, Vec<Line>) {
+    let r = lock(room());
+    (r.enable, r.lines.iter().cloned().collect())
+}
+
 /// Gives the MXL data flows of the last look. Why: a panel's address can point to one, and its overlay lists them.
 pub(crate) fn mxl_sources() -> Vec<Value> {
     lock(room()).mxl_sources.clone()

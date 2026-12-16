@@ -15,6 +15,10 @@
 //! It keeps its last 50 chat lines (the history) and the people that it heard in the last five minutes (the group).
 //! The receivers on the same group and port share one socket.
 //!
+//! The ADR-40 of the intercom subscribes to all of them (log_json, ?panel=all): each line that a receiver takes or says
+//! goes into one log too. It needs no setting and does not depend on the chat room being on, so it is always connected
+//! (user, 2026-12-16: "each panel to be subscribed to by the ADR-40 … so it can always be connected").
+//!
 //! A reply goes out as a chat line under the panel's own sender and name: through the room (chat::reply: my group and
 //! my MXL flow), and also to the group that the panel listens to when that is another Tap's.
 //!
@@ -38,6 +42,8 @@ use crate::{direct, lock, rx, DEFAULT_PORT, PT};
 const EACH: usize = 8;
 /// The chat lines that each receiver keeps. Why: the overlay shows them as the history.
 const KEEP: usize = 50;
+/// The lines that the ADR-40's log keeps. Why: its window shows the last ones of all sixteen.
+const KEEP_ALL: usize = 200;
 /// How long a chat line stays on the display, and a person in the group, in seconds. Why: an old "STAND BY" must not stay.
 const HOLD: f64 = 300.0;
 /// How long the metadata and the captions stay after the stream stops to carry them, in seconds.
@@ -77,6 +83,7 @@ impl Panel {
     }
     /// Keeps a line in the history (the last KEEP). Why: the overlay shows them.
     fn keep(&mut self, l: Line) {
+        log_add(&mut lock(&LOG), &l);
         self.lines.push_back(l);
         while self.lines.len() > KEEP {
             self.lines.pop_front();
@@ -141,6 +148,40 @@ fn panels() -> &'static Mutex<Vec<Panel>> {
     static P: OnceLock<Mutex<Vec<Panel>>> = OnceLock::new();
     P.get_or_init(|| Mutex::new((0..2 * EACH).map(|_| Panel::new(Seat::own())).collect()))
 }
+/// The log of the ADR-40: the lines of every receiver, each one time. It stays when a receiver gets a new address.
+/// Lock order: the receivers, then the log.
+static LOG: Mutex<VecDeque<Line>> = Mutex::new(VecDeque::new());
+
+/// Adds a line to a log if it is not there (the last KEEP_ALL). Why: a line for the room comes to all sixteen.
+fn log_add(log: &mut VecDeque<Line>, l: &Line) {
+    if log.iter().any(|x| (x.sender, x.seq) == (l.sender, l.seq)) {
+        return;
+    }
+    log.push_back(l.clone());
+    while log.len() > KEEP_ALL {
+        log.pop_front();
+    }
+}
+
+/// Gives GET /api/anc/panels?panel=all: every line of the intercom, oldest first, and the state of each subscription.
+/// The room's own lines are in it too: a line from or for a line of the M451 comes to no panel. Why: the ADR-40.
+fn log_json() -> Value {
+    let (room_on, room_lines) = chat::heard_lines();
+    let subs: Vec<Value> = lock(panels()).iter().enumerate().map(|(i, p)| {
+        json!({"id": id(i), "addr": p.seat.addr(), "connected": p.seat.taken() && p.seat.error.is_empty(), "error": p.seat.error})
+    }).collect();
+    let mut all = lock(&LOG).clone();
+    room_lines.iter().for_each(|l| log_add(&mut all, l));
+    let mut lines: Vec<Line> = all.into();
+    lines.sort_by(|a, b| a.heard.total_cmp(&b.heard));
+    let from = lines.len().saturating_sub(KEEP);
+    json!({
+        "id": "all", "room_on": room_on,
+        "connected": subs.iter().filter(|s| s["connected"] == true).count(), "of": subs.len(),
+        "subscriptions": subs, "lines": lines[from..].iter().map(Line::json).collect::<Vec<_>>(),
+    })
+}
+
 /// Increases each time that a receiver has a new address. Why: the thread joins again.
 static GEN: AtomicU64 = AtomicU64::new(0);
 /// One reply that repeats to another Tap's group: the group, the UDW and the sends left.
@@ -148,9 +189,12 @@ type Out = (SocketAddrV4, Vec<u8>, u8);
 /// The replies for another Tap's group. Why: the room itself sends only to my group.
 static OUTBOX: Mutex<Vec<Out>> = Mutex::new(Vec::new());
 
-/// Gives GET /api/anc/panels: each receiver, short; or one (`one` = its id) with its history and group. Why: the route.
+/// Gives GET /api/anc/panels: each receiver, short; or one (`one` = its id) with its history and group, or the log of them all (`one` = all). Why: the route.
 pub(crate) fn json(one: &str) -> Result<Value, String> {
     let now = wbs_common::now_f64();
+    if one == "all" {
+        return Ok(log_json());
+    }
     if !one.is_empty() {
         let i = index(one)?;
         // What it can listen to: the ST 2110-40 streams heard, and the MXL data flows. Before the lock.
@@ -444,6 +488,30 @@ mod tests {
             take(&mut l, A, &said("P", n, "X"), "10.0.0.1:5040", 100.0);
         }
         assert_eq!(l[0].lines.len(), KEEP);
+    }
+
+    #[test]
+    fn the_log_has_each_line_of_every_panel_one_time() {
+        let line = |sender, seq| Line { at: 100.0, tc: String::new(), heard: 100.0, seat: 1, sender, name: "X".into(), text: "GO".into(), seq, mark: Mark::default() };
+        let mut log = VecDeque::new();
+        for (s, q) in [(1, 1), (1, 1), (2, 1), (1, 2)] {
+            log_add(&mut log, &line(s, q));
+        }
+        assert_eq!(log.iter().map(|l| (l.sender, l.seq)).collect::<Vec<_>>(), [(1, 1), (2, 1), (1, 2)]);
+        (0..300).for_each(|n| log_add(&mut log, &line(9, n)));
+        assert_eq!(log.len(), KEEP_ALL);
+    }
+
+    #[test]
+    fn the_log_subscribes_to_every_panel() {
+        // A line that only one panel takes is in the log of all; no chat room is on.
+        let mut l = vec![on(A)];
+        take(&mut l, A, &said("LOG TEST", 77_001, "ONE PANEL"), "10.0.0.1:5040", 100.0);
+        l[0] = on((A.0, 6000)); // A new address clears the panel's history, not the log.
+        let v = json("all").unwrap();
+        assert_eq!(v["of"], 2 * EACH);
+        assert_eq!(v["subscriptions"][15]["id"], "pnl8");
+        assert!(lock(&LOG).iter().any(|l| l.name == "LOG TEST" && l.seq == 77_001));
     }
 
     #[test]
