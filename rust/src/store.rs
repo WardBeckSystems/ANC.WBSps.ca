@@ -30,6 +30,7 @@ pub(crate) fn save() {
                     "tc": g.tc, "cc": g.cc, "meta": g.meta, "group": g.group, "port": g.port},
             "rx": {"enable": r.enable, "src": r.src, "src_name": r.src_name, "group": r.group, "port": r.port},
             "chat": chat,
+            "panels": crate::panels::save_json(),
         })
     };
     if let Err(e) = std::fs::write(file(), serde_json::to_string_pretty(&v).unwrap_or_default()) {
@@ -58,5 +59,6 @@ pub(crate) fn load() {
         if v["chat"].is_object() {
             load_json(&mut lock(room()), &v["chat"]);
         }
+        crate::panels::load_json(&v["panels"]);
     }
 }

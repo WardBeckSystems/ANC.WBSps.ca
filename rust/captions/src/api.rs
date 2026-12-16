@@ -44,6 +44,7 @@ pub(crate) fn reply(g: &Caps, mxl: bool) -> types::Captions {
         models: SIZES.iter().map(|s| { let m = Model::of(s, &g.lang); types::CaptionModel { size: (*s).into(), mb: (m.bytes / 1_000_000) as u32, here: m.here() } }).collect(),
         lang: g.lang.clone(),
         langs: LANGS.iter().map(|s| (*s).into()).collect(),
+        intercom: g.intercom,
         lag_s: (g.lag_s * 10.0).round() / 10.0,
         dropped: g.dropped,
         audio_flow: AUDIO_FLOW.into(),
@@ -103,6 +104,9 @@ pub(crate) fn apply(g: &mut Caps, b: CaptionsPost) {
     }
     if let Some(on) = b.send {
         g.send = on;
+    }
+    if let Some(on) = b.intercom {
+        g.intercom = on;
     }
     if b.clear == Some(true) {
         g.rows.clear();

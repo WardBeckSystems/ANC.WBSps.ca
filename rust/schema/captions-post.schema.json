@@ -27,6 +27,10 @@
     "clear": {
       "description": "Take the rows away.",
       "type": "boolean"
+    },
+    "intercom": {
+      "description": "Write down the intercom: each turret, panel and line while it talks, for the people that it talks to.",
+      "type": "boolean"
     }
   }
 }

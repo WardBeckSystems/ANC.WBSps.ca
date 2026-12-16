@@ -2,13 +2,14 @@
 //! The ANC wire format (crate wbs-anc-wire): what the ANC rack's two crates put on the wire and read from it.
 //!
 //! - st2110_40.rs: the RFC 8331 writer and reader, ATC timecode and the CDP.
-//! - The timed record (DID 50 / SDID 02): SENDER, SEQ, TIME, NAME, TEXT. The ADC-40 sends chat lines with it, the
+//! - The timed record (DID 50 / SDID 02): SENDER, SEQ, TIME, NAME, TEXT; TO and SPOKEN (dest.rs). The ADC-40 sends chat lines with it, the
 //!   ACC-40 sends caption rows with it.
 //! - The CEA-608 pairs of a caption row, the MXL grain and the socket.
 //!
 //! Why a library: wbs-anc (ADG-40, ADR-40, ADC-40) and wbs-captions (ACC-40) are two plugins, and a plugin never
 //! depends on another plugin (Tap host/tests/modular.rs).
 
+pub mod dest;
 pub mod st2110_40;
 
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
@@ -36,6 +37,9 @@ pub mod tag {
     pub const TIME: u8 = 3;
     pub const NAME: u8 = 4;
     pub const TEXT: u8 = 5;
+    /// Whom the line is for, and if it was spoken (dest.rs).
+    pub const TO: u8 = 6;
+    pub const SPOKEN: u8 = 7;
 }
 /// The bytes of a record before its name and text: the format byte, SENDER, SEQ, TIME, and the tag and length of
 /// NAME and TEXT. Why: the text gets what is left of 255 bytes.

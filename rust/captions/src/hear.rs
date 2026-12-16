@@ -3,8 +3,8 @@
 //!
 //! Why a separate file: the audio must run on while the recognizer thinks. Used by: lib.rs `start`.
 
-use crate::cut::{Cutter, Phrase, To16k};
-use crate::{st, types::State, AUDIO_FLOW, GEN};
+use crate::cut::{Cutter, To16k};
+use crate::{st, Job, types::State, AUDIO_FLOW, GEN};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::Arc;
@@ -37,7 +37,7 @@ fn close(o: Option<Out>) {
 }
 
 /// The loop: opens the INPUT (again each second while it is missing), reads each new block, sends it on and cuts it.
-pub(crate) fn run(tx: SyncSender<(u64, Phrase)>) {
+pub(crate) fn run(tx: SyncSender<Job>) {
     let mut gen = u64::MAX;
     let mut r: Option<Reader> = None;
     let mut out: Option<Out> = None;
@@ -118,7 +118,7 @@ pub(crate) fn run(tx: SyncSender<(u64, Phrase)>) {
             continue; // No model yet: nothing to hand over.
         }
         for p in phrases {
-            if let Err(TrySendError::Full(_)) = tx.try_send((gen, p)) {
+            if let Err(TrySendError::Full(_)) = tx.try_send(Job { gen, who: None, p }) {
                 lock(st()).dropped += 1; // The recognizer is too slow for this model: the newest audio counts.
             }
         }

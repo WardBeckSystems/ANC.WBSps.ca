@@ -74,6 +74,8 @@ pub struct Captions {
     pub lang: String,
     /// The languages to choose from.
     pub langs: Vec<String>,
+    /// The intercom is written down too (each turret, panel and line while it talks).
+    pub intercom: bool,
     /// How long after its last word the last phrase was written, seconds.
     pub lag_s: f64,
     /// The phrases that the recognizer had no time for.

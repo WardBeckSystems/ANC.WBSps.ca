@@ -61,6 +61,25 @@ pub(crate) struct Rx {
     fps: u64,
 }
 
+impl Rx {
+    /// Gives the metadata text while the stream still carries it (heard in the last `max` seconds). Why: a display shows it.
+    pub(crate) fn text_now(&self, now: f64, max: f64) -> Option<&str> {
+        self.fresh((st2110_40::TEXT_DID, st2110_40::TEXT_SDID), now, max).then_some(self.text.as_str()).filter(|t| !t.trim().is_empty())
+    }
+    /// Gives the last full caption row while the stream still carries captions. Why: a display shows it.
+    pub(crate) fn caption_now(&self, now: f64, max: f64) -> Option<&str> {
+        self.fresh((st2110_40::CDP_DID, st2110_40::CDP_SDID), now, max).then_some(self.caption.as_str()).filter(|t| !t.trim().is_empty())
+    }
+    /// Gives the time of the last packet (0: none). Why: a display tells if its stream is there.
+    pub(crate) fn heard_at(&self) -> f64 {
+        self.last_at
+    }
+    /// Tells if a DID / SDID came in the last `max` seconds. Why: text_now and caption_now.
+    fn fresh(&self, did: (u8, u8), now: f64, max: f64) -> bool {
+        self.dids.get(&did).is_some_and(|d| now - d.last < max)
+    }
+}
+
 /// Gives the receiver's state (made on the first call).
 ///
 /// Why: the Tap has one ADR-40. All threads and the API find it here.
@@ -246,7 +265,12 @@ pub(crate) fn rx_loop() {
 ///
 /// Why: the receive thread and the tests give each datagram to this one reader.
 fn take(b: &[u8], from: &str, now: f64) {
-    let mut r = lock(rx());
+    read(&mut lock(rx()), b, from, now);
+}
+
+/// Reads one datagram into a receiver `r` (see take). Why: each turret and panel display (panels.rs) is a receiver of
+/// its own, and reads a datagram as the ADR-40 does.
+pub(crate) fn read(r: &mut Rx, b: &[u8], from: &str, now: f64) {
     r.packets += 1;
     r.last_at = now;
     r.from = from.split(':').next().unwrap_or(from).to_string();
@@ -261,6 +285,13 @@ fn take(b: &[u8], from: &str, now: f64) {
         }
     }
     r.last_seq = Some(seq);
+    read_payload(r, body, now);
+}
+
+/// Reads one RFC 8331 payload into a receiver: each ANC packet, its errors and what it carries. Why: a display that
+/// reads an MXL flow has the payload only, with no RTP header.
+pub(crate) fn read_payload(r: &mut Rx, body: &[u8], now: f64) {
+    r.last_at = now;
     let Some(p) = st2110_40::parse_payload(body) else {
         r.not_anc += 1;
         return;
@@ -291,7 +322,7 @@ fn take(b: &[u8], from: &str, now: f64) {
                         r.cdp_bad += 1;
                     }
                     for [a, b] in pairs {
-                        caption_byte_pair(&mut r, a, b);
+                        caption_byte_pair(r, a, b);
                     }
                 }
                 None => r.cdp_bad += 1,

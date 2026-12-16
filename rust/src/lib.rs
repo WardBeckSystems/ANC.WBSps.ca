@@ -8,6 +8,7 @@
 //! - gen.rs: the ADG-40 generator.
 //! - rx.rs: the ADR-40 receiver.
 //! - chat.rs: the ADC-40 ANC chat room (ANC.WBSps.ca#1).
+//! - panels.rs: the receivers of the turrets and the panels of the intercom (M7886, M7880) and their replies.
 //! - store.rs: the settings in anc.json.
 //! - st2110_40.rs: the RFC 8331 writer and reader, ATC and CDP.
 //! - art.rs: the moving ASCII art of the ART key.
@@ -46,10 +47,14 @@
 //! - GET  /api/anc: {gen: {…}, rx: {…}, chat: {…}, sources: [{key, name}]}
 //! - POST /api/anc: {gen: {enable, name, caption, text, art, meters, tc, cc, meta, group, port}} | {rx: {enable, src, group, port, clear}}
 //!   | {chat: {enable, name, line, clear, mxl, seats: [{addr, src, sender, name, group, port} | null, …]}}
+//!   | {panels: {stn1…8|pnl1…8: {addr?, src?, sender?, line?, name?}}} (line: a reply to the group, under `name`)
+//! - GET  /api/anc/panels: {panels: {stn1: {text, from, kind, …}, …}, sources}; ?panel=stn4: that one with its history
 
 pub mod art;
 mod chat;
+mod direct;
 mod gen;
+mod panels;
 pub mod plugin;
 mod rx;
 mod store;
@@ -129,7 +134,9 @@ pub fn status() -> Value {
 ///
 /// Why: the Tap's plugin list, Discovery and the NMOS modules show each device of each plugin.
 pub fn devices() -> Vec<wbs_plugin::Device> {
-    vec![gen::device(), rx::device(), chat::device()]
+    let mut v = vec![gen::device(), rx::device(), chat::device()];
+    v.extend(panels::devices());
+    v
 }
 
 /// Makes the announcements of the generator and the chat room current (none while off or refused).
@@ -147,7 +154,9 @@ pub fn announce() {
 pub fn would_start(o: &Map<String, Value>) -> bool {
     let on = |k: &str| o.get(k).and_then(|g| g.get("enable")).and_then(Value::as_bool) == Some(true);
     let line = o.get("chat").and_then(|c| c.get("line")).and_then(Value::as_str).is_some_and(|t| !t.trim().is_empty());
-    on("gen") || on("chat") || line
+    let reply = o.get("panels").and_then(Value::as_object).is_some_and(|p| p.values().any(|x| x["line"].as_str().is_some_and(|t| !t.trim().is_empty())));
+    let say = o.get("say").and_then(|s| s.get("text")).and_then(Value::as_str).is_some_and(|t| !t.trim().is_empty());
+    on("gen") || on("chat") || line || reply || say
 }
 
 /// Applies POST /api/anc to the generator and the receiver, saves the settings and gives the new status.
@@ -165,6 +174,14 @@ pub fn post(o: &Map<String, Value>) -> Result<Value, String> {
         chat::chat_post(c)?;
         chat::announce();
     }
+    if let Some(s) = o.get("say").and_then(Value::as_object) {
+        direct::say(s)?;
+        chat::announce();
+    }
+    if let Some(p) = o.get("panels").and_then(Value::as_object) {
+        panels::post(p)?;
+        chat::announce();
+    }
     store::save();
     Ok(status())
 }
@@ -177,6 +194,7 @@ pub fn start() {
     let _ = std::thread::Builder::new().name("anc-gen".into()).spawn(gen::gen_loop);
     let _ = std::thread::Builder::new().name("anc-rx".into()).spawn(rx::rx_loop);
     let _ = std::thread::Builder::new().name("anc-chat".into()).spawn(chat::chat_loop);
+    let _ = std::thread::Builder::new().name("anc-panels".into()).spawn(panels::panels_loop);
     let _ = std::thread::Builder::new().name("anc-song".into()).spawn(gen::song_loop);
     // Announce again each 30 s: Discovery waits some time before it announces anything.
     let _ = std::thread::Builder::new().name("anc-sap".into()).spawn(|| loop {
@@ -199,6 +217,9 @@ mod tests {
         assert!(would_start(&m(r#"{"chat": {"enable": true}}"#)));
         assert!(would_start(&m(r#"{"chat": {"line": "STAND BY"}}"#)));
         assert!(!would_start(&m(r#"{"chat": {"line": "  "}}"#)));
+        assert!(would_start(&m(r#"{"panels": {"stn4": {"line": "OK"}}}"#)));
+        assert!(would_start(&m(r#"{"say": {"id": "stn4", "to": ["stn1"], "text": "OK"}}"#)));
+        assert!(!would_start(&m(r#"{"panels": {"stn4": {"addr": "@own"}}}"#)));
         assert!(!would_start(&m(r#"{"chat": {"name": "ME", "seats": [{"src": "@own"}]}}"#)));
     }
 

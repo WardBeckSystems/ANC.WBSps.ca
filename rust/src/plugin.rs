@@ -28,7 +28,11 @@ impl Plugin for AncPlugin {
         });
         crate::start();
     }
-    fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
+    fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
+        if path == "/api/anc/panels" {
+            let one = query.split('&').find_map(|q| q.strip_prefix("panel=")).unwrap_or_default();
+            return Some(crate::panels::json(one).map(|v| json_reply(&v)));
+        }
         (path == "/api/anc").then(|| Ok(json_reply(&crate::status())))
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
@@ -57,7 +61,7 @@ pub fn params() -> Vec<wbs_plugin::params::Param> {
     use wbs_plugin::params::Param;
     const M: &str = "anc";
     const A: &str = "/api/anc";
-    vec![
+    let mut v = vec![
         Param::boolean(M, "anc/gen/enable", "ADG-40 · SEND").read(A, "/gen/enable").write(A, r#"{"gen": {"enable": $v}}"#).on_air(),
         Param::boolean(M, "anc/gen/meta", "ADG-40 · META").read(A, "/gen/meta").write(A, r#"{"gen": {"meta": $v}}"#),
         Param::text(M, "anc/gen/caption", "ADG-40 · CAPTION").read(A, "/gen/caption").write(A, r#"{"gen": {"caption": $v}}"#).on_air(),
@@ -70,7 +74,11 @@ pub fn params() -> Vec<wbs_plugin::params::Param> {
         Param::text(M, "anc/chat/name", "ADC-40 · MY NAME").read(A, "/chat/name").write(A, r#"{"chat": {"name": $v}}"#),
         Param::text(M, "anc/chat/line", "ADC-40 · SAY (a chat line)").read(A, "/chat/line").write(A, r#"{"chat": {"line": $v}}"#).on_air(),
         Param::boolean(M, "anc/chat/mxl", "ADC-40 · MXL (each talker's lines as an MXL data flow)").read(A, "/chat/mxl").write(A, r#"{"chat": {"mxl": $v}}"#),
-    ]
+    ];
+    for (id, name) in crate::panels::names() {
+        v.push(Param::text(M, format!("anc/panel/{id}/source"), format!("{name} · ANC RECEIVER")).read("/api/anc/panels", format!("/panels/{id}/addr")).write(A, format!(r#"{{"panels": {{"{id}": {{"addr": $v}}}}}}"#)));
+    }
+    v
 }
 
 #[cfg(test)]
@@ -81,9 +89,11 @@ mod tests {
     fn devices_are_the_generator_the_receiver_and_the_chat_room() {
         let d = super::AncPlugin.devices();
         let ids: Vec<(&str, &str)> = d.iter().map(|d| (d.id.as_str(), d.kind.as_str())).collect();
-        assert_eq!(ids, [("adg-40", "anc-generator"), ("adr-40", "anc-receiver"), ("adc-40", "anc-chat")]);
+        assert_eq!(ids[..3], [("adg-40", "anc-generator"), ("adr-40", "anc-receiver"), ("adc-40", "anc-chat")]);
         assert_eq!(d[0].extra["port"], crate::DEFAULT_PORT);
         assert_eq!(d[1].extra["group"], crate::default_group().to_string());
         assert_eq!(d[2].extra["group"], crate::chat_group().to_string());
+        // Then a receiver for each turret and each panel.
+        assert_eq!((ids.len(), ids[3], ids[18]), (19, ("anc-stn1", "anc-receiver"), ("anc-pnl8", "anc-receiver")));
     }
 }

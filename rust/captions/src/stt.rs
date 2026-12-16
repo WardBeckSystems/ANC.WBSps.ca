@@ -4,14 +4,14 @@
 //! - One thread takes each phrase and writes its text. It thinks in a pool of its own, at most half the cores (four at
 //!   the most) and at a low priority. Why: the audio of the Tap goes first; a caption can be a bit late.
 //! - What Whisper makes out of noise is dropped: a text that it is not sure of, or one that repeats itself.
-//! - The model is loaded when the captioner comes on and let go when it goes off.
+//! - The model is loaded when the captioner comes on or the intercom talks (ears.rs), and let go after that.
 //!
 //! Used by: lib.rs `start`.
 
-use crate::cut::{Phrase, RATE};
+use crate::cut::RATE;
 use crate::decoder::Decoder;
 use crate::model::Model;
-use crate::{send, st, types::State, GEN};
+use crate::{ears, send, st, types::State, Job, GEN};
 use candle_core::{Device, Tensor};
 use candle_nn::VarBuilder;
 use candle_transformers::models::whisper::{self as whisper, audio, model::{AudioEncoder, Whisper}, Config};
@@ -149,18 +149,23 @@ fn pool() -> Option<rayon::ThreadPool> {
 }
 
 /// The loop: loads the model when the captioner is on, takes each phrase, and hands the rows to the sender.
-pub(crate) fn run(rx: Receiver<(u64, Phrase)>) {
+pub(crate) fn run(rx: Receiver<Job>) {
     let pool = pool();
     let mut ear: Option<(String, Ear)> = None;
     let mut retry: Option<std::time::Instant> = None;
+    let mut held: Option<Job> = None;
     while !wbs_common::is_shutting_down() {
         let (enable, size, lang) = { let g = lock(st()); (g.enable, g.size.clone(), g.lang.clone()) };
         let gen = GEN.load(Ordering::Acquire);
-        let set = |s: State| { if GEN.load(Ordering::Acquire) == gen { lock(st()).state = s; } };
+        // The state on the face is the captioner's own: the intercom alone leaves it off.
+        let set = |s: State| { if enable && GEN.load(Ordering::Acquire) == gen { lock(st()).state = s; } };
         if !enable {
+            lock(st()).state = State::Off;
+        }
+        if !enable && !ears::wanted() {
             ear = None;
+            held = None;
             retry = None;
-            set(State::Off);
             while rx.try_recv().is_ok() {}
             std::thread::sleep(Duration::from_millis(200));
             continue;
@@ -202,16 +207,25 @@ pub(crate) fn run(rx: Receiver<(u64, Phrase)>) {
             continue;
         }
         set(State::Listening);
-        let p = match rx.recv_timeout(Duration::from_millis(250)) {
-            Ok((g, mut p)) if g == gen => {
-                // What waits already goes with it. Why: a look at 20 s costs little more than a look at 3 s, so it catches up.
+        let next = match held.take() {
+            Some(j) => Ok(j),
+            None => rx.recv_timeout(Duration::from_millis(250)),
+        };
+        let (who, p) = match next {
+            Ok(Job { gen: g, who, mut p }) if who.is_some() || (enable && g == gen) => {
+                // What waits already goes with it, when it is the same talker to the same people (the first that is not
+                // is the next one). Why: a look at 20 s costs little more than a look at 3 s, so it catches up.
                 while p.pcm.len() < RATE * CATCH_S {
                     match rx.try_recv() {
-                        Ok((g, n)) if g == gen => p.join(n),
-                        _ => break,
+                        Ok(n) if n.who == who && (who.is_some() || n.gen == gen) => p.join(n.p),
+                        Ok(n) => {
+                            held = Some(n);
+                            break;
+                        }
+                        Err(_) => break,
                     }
                 }
-                p
+                (who, p)
             }
             Ok(_) | Err(RecvTimeoutError::Timeout) => continue,
             Err(_) => return,
@@ -222,6 +236,14 @@ pub(crate) fn run(rx: Receiver<(u64, Phrase)>) {
             Some(x) => x.install(|| e.hear(&p.pcm)),
             None => e.hear(&p.pcm),
         };
+        if let Some(who) = who {
+            match text {
+                Ok(t) if !t.is_empty() => ears::say(&who, &t),
+                Ok(_) => {}
+                Err(e) => wbs_log::warn("captions", &format!("intercom: {e}")),
+            }
+            continue;
+        }
         if GEN.load(Ordering::Acquire) != gen {
             continue; // Another input or model since.
         }

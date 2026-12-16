@@ -33,6 +33,9 @@ pub struct CaptionsPost {
     /// Take the rows away.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clear: Option<bool>,
+    /// Write down the intercom: each turret, panel and line while it talks, for the people that it talks to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub intercom: Option<bool>,
 }
 
 /// Reads a POST body, whole, before anything changes.
@@ -43,5 +46,5 @@ pub fn parse(d: &Map<String, Value>) -> Result<CaptionsPost, String> {
         Some(s) if !of.contains(&s.as_str()) => Err(format!("{k} must be one of {}", of.join(", "))),
         s => Ok(s),
     };
-    Ok(CaptionsPost { enable: flag("enable")?, send: flag("send")?, src: text("src")?, size: one("size", &SIZES)?, lang: one("lang", &LANGS)?, clear: flag("clear")? })
+    Ok(CaptionsPost { enable: flag("enable")?, send: flag("send")?, src: text("src")?, size: one("size", &SIZES)?, lang: one("lang", &LANGS)?, clear: flag("clear")?, intercom: flag("intercom")? })
 }

@@ -16,11 +16,14 @@
 //! The recognizer is OpenAI's open-source Whisper on candle (Hugging Face), all in Rust. It runs on this machine: no
 //! audio leaves it. The model is fetched once, when the captioner is first switched on (model.rs).
 //!
+//! The same recognizer writes down the intercom (ears.rs): each turret, panel and line while it talks, to the people
+//! that it talks to.
+//!
 //! The rows are kept for five minutes (the analyzers' rule), in memory only: no transcript goes to the disk or the log.
 //!
 //! ```text
 //! GET  /api/captions
-//! POST /api/captions {enable?, send?, src?, size?, lang?, clear?}
+//! POST /api/captions {enable?, send?, src?, size?, lang?, clear?, intercom?}
 //! ```
 //!
 //! Why a crate of its own beside wbs-anc: the recognizer is large and runs in its own process (host/racks.toml).
@@ -31,6 +34,7 @@ mod api_tests;
 pub mod body;
 pub mod cut;
 mod decoder;
+mod ears;
 mod hear;
 mod model;
 mod plugin;
@@ -73,6 +77,8 @@ pub(crate) struct Caps {
     pub src: String,
     pub size: String,
     pub lang: String,
+    /// The intercom's ears (ears.rs) are on.
+    pub intercom: bool,
     // live
     pub src_label: String,
     pub channels: usize,
@@ -93,7 +99,7 @@ pub(crate) struct Caps {
 impl Default for Caps {
     fn default() -> Caps {
         Caps {
-            enable: false, send: false, src: MAIN.into(), size: "base".into(), lang: "en".into(), src_label: String::new(), channels: 0, rate: 0,
+            enable: false, send: false, src: MAIN.into(), size: "base".into(), lang: "en".into(), intercom: true, src_label: String::new(), channels: 0, rate: 0,
             peak: 0.0, state: types::State::Off, progress: 0.0, error: String::new(), lag_s: 0.0, dropped: 0, rows: VecDeque::new(),
             seq: 0, anc_flow: String::new(), anc_error: String::new(), sent: 0,
         }
@@ -151,6 +157,13 @@ pub fn rows_of(text: &str) -> Vec<String> {
     out
 }
 
+/// A phrase for the recognizer: of the INPUT (`gen` tells if it is still the same one), or of a talker of the intercom.
+pub(crate) struct Job {
+    pub gen: u64,
+    pub who: Option<ears::Talk>,
+    pub p: cut::Phrase,
+}
+
 /// Gives the state of the captioner.
 pub(crate) fn st() -> &'static Mutex<Caps> {
     static S: OnceLock<Mutex<Caps>> = OnceLock::new();
@@ -171,7 +184,7 @@ fn file() -> std::path::PathBuf {
 
 /// Saves the settings (never the text). Why: they stay after a restart of the Tap.
 pub(crate) fn save() {
-    let v = { let g = lock(st()); json!({"enable": g.enable, "send": g.send, "src": g.src, "size": g.size, "lang": g.lang}) };
+    let v = { let g = lock(st()); json!({"enable": g.enable, "send": g.send, "src": g.src, "size": g.size, "lang": g.lang, "intercom": g.intercom}) };
     if let Err(e) = std::fs::write(file(), v.to_string()) {
         wbs_log::warn("captions", &format!("could not save {}: {e}", file().display()));
     }
@@ -186,9 +199,11 @@ pub fn start() {
     }
     // The record's number starts from the clock. Why: a receiver drops a number that it has seen.
     lock(st()).seq = wbs_common::now_f64() as u32;
-    let (tx, rx) = std::sync::mpsc::sync_channel(16);
+    let (tx, rx) = std::sync::mpsc::sync_channel(32);
     let spawn = |name: &str, f: Box<dyn FnOnce() + Send>| { let _ = std::thread::Builder::new().name(name.into()).spawn(f); };
+    let tx2 = tx.clone();
     spawn("captions-hear", Box::new(move || hear::run(tx)));
+    spawn("captions-ears", Box::new(move || ears::run(tx2)));
     spawn("captions-stt", Box::new(move || stt::run(rx)));
     spawn("captions-anc", Box::new(send::run));
 }

@@ -57,6 +57,7 @@ pub fn params() -> Vec<wbs_plugin::params::Param> {
     vec![
         Param::boolean(M, "captions/enable", "ACC-40 · CAPTION").read(A, "/enable").write(A, r#"{"enable": $v}"#),
         Param::boolean(M, "captions/send", "ACC-40 · SEND").read(A, "/send").write(A, r#"{"send": $v}"#).on_air(),
+        Param::boolean(M, "captions/intercom", "ACC-40 · INTERCOM").read(A, "/intercom").write(A, r#"{"intercom": $v}"#),
         Param::text(M, "captions/src", "ACC-40 · INPUT").read(A, "/src").write(A, r#"{"src": $v}"#),
     ]
 }

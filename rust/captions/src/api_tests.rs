@@ -25,7 +25,7 @@ fn post_schema_is_current() {
 
 #[test]
 fn typed_body_parses_back_and_a_bad_key_fails_whole() {
-    let full = body::CaptionsPost { enable: Some(true), send: Some(false), src: Some("wbs-x".into()), size: Some("small".into()), lang: Some("fr".into()), clear: Some(true) };
+    let full = body::CaptionsPost { enable: Some(true), send: Some(false), src: Some("wbs-x".into()), size: Some("small".into()), lang: Some("fr".into()), intercom: Some(false), clear: Some(true) };
     for b in [full, body::CaptionsPost::default()] {
         let v = serde_json::to_value(&b).unwrap();
         assert_eq!(body::parse(v.as_object().unwrap()).as_ref(), Ok(&b), "{v}");
