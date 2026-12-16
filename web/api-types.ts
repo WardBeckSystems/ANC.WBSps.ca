@@ -32,8 +32,6 @@ export interface Captions {
   lang: string;
   /** The languages to choose from. */
   langs: string[];
-  /** The intercom is written down too (each turret, panel and line while it talks). */
-  intercom: boolean;
   /** How long after its last word the last phrase was written, seconds. */
   lag_s: number;
   /** The phrases that the recognizer had no time for. */
@@ -97,6 +95,4 @@ export interface CaptionsPost {
   lang?: string;
   /** Take the rows away. */
   clear?: boolean;
-  /** Write down the intercom: each turret, panel and line while it talks, for the people that it talks to. */
-  intercom?: boolean;
 }
