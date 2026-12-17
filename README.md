@@ -1,5 +1,14 @@
 # ANC: SMPTE ST 2110-40 ancillary data
 
+<!-- made:top -->
+| Module | What it does | Live module | Archive document | Core code |
+|---|---|---|---|---|
+| **M5040G ANC Generator** | TIMECODE, CAPTIONS AND METADATA TO THE NETWORK | [#anc](https://xtm.wbsps.ca/#anc) | new module | [wbs-anc](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main/rust/src) |
+| **M5040R ANC Receiver** | READS TIMECODE, CAPTIONS AND METADATA | [#anc](https://xtm.wbsps.ca/#anc) | new module | [wbs-anc](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main/rust/src) |
+| **M5040T ANC Chat** | CHAT LINES AS ANCILLARY DATA | [#anc](https://xtm.wbsps.ca/#anc) | new module | [wbs-anc](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main/rust/src) |
+| **M5040C ANC Closed Captioner** | SPEECH TO TEXT, SENT AS CAPTIONS | [#anc](https://xtm.wbsps.ca/#anc) | new module | [wbs-speech](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main/rust/speech/src) |
+<!-- /made:top -->
+
 ANC.WBSps.ca holds four Ward-Beck modules for ancillary data over IP (SMPTE ST 2110-40, the RFC 8331 RTP payload of
 ST 291-1 ANC packets).
 
@@ -47,6 +56,567 @@ data flow on this machine), `@own` / `THIS TAP` (this Tap's own room), `NONE`, o
 stream. `/<sender>` after it (1 to 8 hex digits) keeps only that person's lines. My own address is
 `<my group>:5040/<my sender>` (`chat.addr`); it is the one to give the other people.
 
+## Front
+
+<!-- made:front -->
+<img src="docs/front.png" alt="The front of the M5040G ANC Generator" height="420">
+<img src="docs/front-m5040r.png" alt="The front of the M5040R ANC Receiver" height="420">
+<img src="docs/front-m5040t.png" alt="The front of the M5040T ANC Chat" height="420">
+<img src="docs/front-m5040c.png" alt="The front of the M5040C ANC Closed Captioner" height="420">
+<!-- /made:front -->
+
+## In its bucket
+
+<!-- made:bucket -->
+<img src="docs/bucket.png" alt="The whole bucket: ANC in the XTM" width="100%">
+<!-- /made:bucket -->
+
+## How to use
+
+<!-- made:use -->
+Open the XTM at [#anc](https://xtm.wbsps.ca/#anc). The [Ward-Beck Audio Tap](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap) must run on the same computer.
+
+**M5040G ANC Generator**
+
+1. PICK CAPTION to type your words.
+2. PICK METADATA to type your own text.
+3. PUSH SEND to start.
+4. WATCH the lamp beside SEND turn green.
+5. WATCH TC100 UTC run in green.
+
+**M5040R ANC Receiver**
+
+1. PICK the stream at SOURCE.
+2. WATCH RECEIVE light. Its lamp turns green.
+3. WATCH TIMECODE run in green.
+4. WATCH CAPTION and METADATA for the text.
+5. WATCH ERRORS. Dark lamps mean no errors.
+
+**M5040T ANC Chat**
+
+1. PUSH CHAT to join the room.
+2. PICK an empty row in ROOM.
+3. PICK a person's stream in the list.
+4. PICK your line, the top one, to type.
+5. PUSH the Enter key to send it.
+6. WATCH TRANSCRIPT show your words.
+
+**M5040C ANC Closed Captioner**
+
+1. PICK the sound at INPUT.
+2. PICK the spoken language at LANGUAGE.
+3. PUSH CAPTION to start.
+4. WATCH WHISPER. The first time, it downloads.
+5. WATCH CAPTIONS UTC fill with the words.
+<!-- /made:use -->
+
+In the XTM, open MOIP → ANC. To see data go round with no other equipment, push SEND on the M5040G, then pick M5040G
+(THIS TAP) at SOURCE on the M5040R. SEND and CHAT go out on the network.
+
+## Controls
+
+M5040G (the generator):
+
+| Control | What it does |
+|---|---|
+| SEND | Turns the generator on and off. The lamp is green while it sends and red on an error. |
+| TC, CC, META | Turn the timecode, the captions and the metadata on and off. |
+| ART | Puts random moving ASCII art (`rust/src/art.rs`, 10 pieces) in place of the caption and the metadata. A new piece plays each 12 s (user, 2026-12-12: "a bunch of randome moving asci art as well"). |
+| TC100 UTC | The timecode that goes out. Green while it sends. |
+| CAPTION | The caption (max. 32 characters). Click it to type into a box (user, 2026-12-12: "in the caption and meta data I would like to be able to type into a box"). ENTER or a click elsewhere keeps the text. Escape keeps the old text. |
+| METADATA | The metadata (max. 255 characters). Click it to type. An empty METADATA sends the song that plays. |
+
+M5040R (the receiver):
+
+| Control | What it does |
+|---|---|
+| SOURCE | The stream that it takes. Click it to see the list: M5040G (THIS TAP) and each ST 2110-40 stream that Discovery heard. A pick turns RECEIVE on. |
+| RECEIVE | Joins the stream and lets it go. The lamp is green while packets come and red on errors. |
+| TIMECODE, CAPTION, METADATA | What came. |
+| DID SDID | Each DID / SDID that came, with its name. Its lamp is lit while it comes. |
+| ERRORS (SEQ, PAR, SUM) | Sequence gaps, parity errors, and checksum errors with bad CDPs and short payloads. Click to set the counts to zero. |
+
+M5040T (the chat room):
+
+| Control | What it does |
+|---|---|
+| CHAT | Joins and leaves the room: my presence goes out and the five seats listen. Saying a line turns it on. The lamp is green in the room, red on an error or a refusal. |
+| MXL | Writes each talker's lines as an MXL data flow (on by default). The lamp is green while the room writes, red on an MXL error. Without libmxl the key is dark and cannot be pressed: the room works over the network alone. |
+| SEAT | A setting ring: ME, then SEAT 2 … 6. BACK and NEXT step round it; a click on its screen gives the list. It picks the row that ADDRESS shows; a click on a row picks it too, and the picked row glows. |
+| ADDRESS | The picked seat's address on a red screen: the place (`239.40.7.2:5040`, `MXL:<flow id>`, THIS TAP or NONE) and, on the second row, the person it keeps (`/<sender>`, else ANY TALKER). Click it to type an address on the dot keyboard; ENTER sets the seat, and an empty address or NONE empties it. On ME it shows my own address in green, to give the other people. |
+| Row 1 (me) | My name on yellow and my last line. Click the line to type a new one on the dot keyboard; ENTER sends it at once. Click the name to rename me. |
+| Rows 2-6 (the talkers) | Each talker's name on yellow (the seat's label, else the name the talker sends), a lamp lit for 5 s after a line, and the last line. Click the name to type the seat's label. Click the row for the list: NONE, TYPE AN ADDRESS, THIS TAP (a test on one box), an ST 2110-40 stream that Discovery heard, or an MXL data flow on this machine (MXL …). |
+| TRANSCRIPT | The last lines, oldest first: each line's time (the sender's TIME as TC100 UTC, to the second), who and what; mine green, the talkers' red. The hover gives the whole timecode, the sender id and the line number. |
+
+Without the Tap, each module shows **NO TAP**.
+
+## Ins and outs
+
+<!-- made:io -->
+| Module |  | Flow | Channels | Rate |
+|---|---|---|---|---|
+| M5040G | in | `TC100 UTC` | – | – |
+| M5040C | in | `wbs-flow-master-stereo` | – | – |
+| M5040C | out | `wbs-captions-audio` | – | – |
+
+Control by a protocol: each line of [Parameters](#parameters) has the same path in NMOS IS-12, NMOS IS-07 (a tally), Ember+ and SMPTE ST 2138. By RPC, `anc/gen/enable` is `GetAncGenEnable` and `SetAncGenEnable`.
+<!-- /made:io -->
+
+## API
+
+<!-- made:api -->
+The Tap answers on `http://localhost:8467`. The answers below are from a Tap with no settings, cut where "…" stands. Send a body with `curl -s localhost:8467/<route> -d '<body>'`.
+
+**`GET /api/anc/panels?panel=stn1`**
+
+```json
+{
+  "addr": "@own",
+  "src": "@own",
+  "src_name": "THIS TAP",
+  "group": "127.0.0.1",
+  "port": 5040,
+  "kind": "",
+  "from": "",
+  "text": "",
+  "error": "",
+  "live": false,
+  "id": "stn1",
+  "sender": "15CDF083",
+  "lines": [],
+  "people": [],
+  "…": "1 more key"
+}
+```
+
+**`GET /api/anc`**
+
+```json
+{
+  "gen": {
+    "enable": false,
+    "name": "WBS-TAP ANC",
+    "caption": "WARD-BECK SYSTEMS ANC TEST",
+    "song": "",
+    "text": "",
+    "art": false,
+    "meters": false,
+    "art_names": "",
+    "…": "14 more keys"
+  },
+  "rx": {
+    "enable": false,
+    "src": "",
+    "src_name": "",
+    "group": "239.40.20.1",
+    "port": 5040,
+    "packets": 0,
+    "anc": 0,
+    "pps": 0,
+    "…": "15 more keys"
+  },
+  "chat": {
+    "enable": false,
+    "name": "WBS-TAP",
+    "line": "",
+    "group": "239.40.20.2",
+    "port": 5040,
+    "addr": "239.40.20.2:5040/66B3E51E",
+    "sender": "66B3E51E",
+    "dest": "127.0.0.1:5040",
+    "…": "14 more keys"
+  },
+  "sources": []
+}
+```
+
+**`POST /api/anc`**. The answer is the new state, as `GET` gives it.
+
+```jsonc
+{"gen":{"enable":true}}
+{"gen":{"enable":false}}
+```
+
+**`GET /api/captions`**
+
+```json
+{
+  "id": "ACC-40",
+  "now_ms": 1797520981115,
+  "enable": false,
+  "send": false,
+  "src": "wbs-flow-master-stereo",
+  "src_label": "",
+  "channels": 0,
+  "rate": 0,
+  "dbfs": -120,
+  "state": "off",
+  "progress": 0,
+  "size": "base",
+  "models": [{ "size": "tiny", "mb": 151, "here": false }, "… 2 more"],
+  "lang": "en",
+  "…": "11 more keys"
+}
+```
+
+**`POST /api/captions`**. The answer is the new state, as `GET` gives it.
+
+```jsonc
+{"enable":false}
+{"send":false}
+```
+<!-- /made:api -->
+
+```
+GET  /api/anc   {gen: {...}, rx: {...}, sources: [{key, name, protocol}]}
+POST /api/anc   {"gen": {"enable": true, "tc": true, "cc": true, "meta": true, "art": false, "text": "...", "caption": "...", "name": "...", "group": "239.40.1.1", "port": 5040}}
+POST /api/anc   {"rx": {"enable": true, "src": "<Discovery key>"}}  or  {"rx": {"group": "239.40.1.1", "port": 5040}}  or  {"rx": {"clear": true}}
+POST /api/anc   {"chat": {"enable": true, "name": "DIRECTOR", "line": "STAND BY", "clear": false, "mxl": true,
+                          "seats": [{"addr": "239.40.7.2:5040/1A2B3C4D", "name": "PRODUCER"}, {"addr": "mxl:<flow id>"}, {"src": "<Discovery key>"}, {"src": "@own"}, {"addr": "NONE"}]}}
+```
+
+`GET` fields:
+
+| Field | Contents |
+|---|---|
+| `gen` | `enable`, `name`, `caption`, `song`, `text`, `art`, `art_names`, `cap_now`, `meta_now`, `rate`, `tc`, `cc`, `meta`, `group`, `port`, `frames`, `timecode`, `error`, `dest`, `up_s`, `refused` |
+| `rx` | `enable`, `src`, `src_name`, `group`, `port`, `packets`, `anc`, `pps`, `seq_gaps`, `parity_errors`, `checksum_errors`, `truncated`, `not_anc`, `cdp_bad`, `from`, `pt`, `fps`, `age_s` (−1: nothing yet), `timecode`, `caption`, `text`, `error`, `dids[]` (`did`, `sdid`, `name`, `count`, `line`, `age_s`) |
+| `chat` | `enable`, `name`, `line` (my last line), `addr` (my address), `sender` (my sender id), `group`, `port`, `dest`, `sent`, `error`, `rate`, `refused`, `mxl` (the setting), `mxl_on` (it writes: the setting and libmxl loaded), `mxl_loaded`, `mxl_flow` (my flow id), `mxl_grains`, `mxl_error`, `mxl_sources[]` (the MXL data flows on this machine: `key` = `mxl:<flow id>`, `name`, `protocol` MXL), `transcript` (the path of `anc-chat.jsonl`), `seats[]` (`src`, `src_name`, `name`, `talker`, `shown`, `group`, `port`, `packets`, `lines`, `age_s`, `line_age_s`, `last_line`, `error`, `kind` = `""` / `net` / `mxl`, `mxl_flow`, `addr`, `sender` (the person it keeps, `""` = anyone), `heard_sender`), `lines[]` (the last 50, oldest first: `at` and `tc` (the line's TIME), `heard`, `seat` 0 = me, `sender`, `name`, `text`, `seq`) |
+| `sources` | Each ST 2110-40 stream that Discovery heard: `key`, `name`, `protocol` |
+
+`POST` limits: `name` max. 64 characters, `caption` max. 32, `text` max. 255, `group` an IPv4 address, `port` 1 … 65535.
+`POST {"gen": {"enable": true}}`, `{"chat": {"enable": true}}` and `{"chat": {"line": "…"}}` answer 409 `{refused}`
+while the install profile allows no transmitter. In `chat`: `name` max. 32 bytes; `seats` up to 5, `null` leaves a
+seat; `addr` is an address as above; `src` is a Discovery key, `@own` (this Tap's room), `mxl:<flow id>` (an MXL data
+flow) or `""` (an empty seat); `sender` (8 hex digits, `""` = anyone) sets the person a seat keeps.
+
+Each line is logged once, in the Tap's log (`anc-chat`, `<TC100> NAME: text`, the TC100 of the line's TIME) and in
+`anc-chat.jsonl` beside the log (one JSON object a line, with no time limit). How long the log is kept is not decided
+yet (owner, 2026-12-14); until then it stays so: the file keeps every line, the Tap keeps the last 200 in memory, the
+API gives the last 50 and the face shows the last 12.
+
+The Tap keeps the settings in `anc.json` beside its log (the room: CHAT, MXL, my name and the seats). The parameters
+`anc/gen/enable`, `anc/gen/meta`, `anc/gen/caption`, `anc/gen/text`, `anc/gen/art`, `anc/rx/enable`, `anc/rx/src`,
+`anc/chat/enable`, `anc/chat/name`, `anc/chat/line` and `anc/chat/mxl` give the same settings to IS-07, IS-12, the
+API card and LOGIC.
+
+## Parameters
+
+<!-- made:params -->
+| Path | Label | Kind | Range | Unit | Step |  |
+|---|---|---|---|---|---|---|
+| `anc/gen/enable` | M5040G · SEND | bool | true, false | – | – | get, set |
+| `anc/gen/meta` | M5040G · META | bool | true, false | – | – | get, set |
+| `anc/gen/caption` | M5040G · CAPTION | text | – | – | – | get, set |
+| `anc/gen/text` | M5040G · METADATA (typed; empty = the song) | text | – | – | – | get, set |
+| `anc/gen/art` | M5040G · ART (moving ASCII art) | bool | true, false | – | – | get, set |
+| `anc/gen/meters` | M5040G · METERS (the main meters' L and R) | bool | true, false | – | – | get, set |
+| `anc/rx/enable` | M5040R · RECEIVE | bool | true, false | – | – | get, set |
+| `anc/rx/src` | M5040R · SOURCE | text | – | – | – | get, set |
+| `anc/chat/enable` | M5040T · CHAT ON | bool | true, false | – | – | get, set |
+| `anc/chat/name` | M5040T · MY NAME | text | – | – | – | get, set |
+| `anc/chat/line` | M5040T · SAY (a chat line) | text | – | – | – | get, set |
+| `anc/chat/mxl` | M5040T · MXL (each talker's lines as an MXL data flow) | bool | true, false | – | – | get, set |
+| `anc/panel/stn<n>/source`, n = 1 … 8 | TURRET 1 · ANC RECEIVER | text | – | – | – | get, set |
+| `anc/panel/pnl<n>/source`, n = 1 … 8 | PANEL 1 · ANC RECEIVER | text | – | – | – | get, set |
+
+| Path | Label | Kind | Range | Unit | Step |  |
+|---|---|---|---|---|---|---|
+| `captions/enable` | M5040C · CAPTION | bool | true, false | – | – | get, set |
+| `captions/send` | M5040C · SEND | bool | true, false | – | – | get, set |
+| `captions/src` | M5040C · INPUT | text | – | – | – | get, set |
+
+All of them, with their values now: `GET /api/params`.
+<!-- /made:params -->
+
+## Hooks and handles
+
+<!-- made:hooks -->
+### DSP and engine
+
+Crate [`wbs-anc`](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main/rust/src)
+
+| Public item | What it does |
+|---|---|
+| `const W: usize = 16` (`art`) | The number of columns in a row. |
+| `const METERS: usize = 5` (`art`) | The METERS piece (the L and R of the main meters). |
+| `const NAMES: [&str; 11] = ["FISH", "BALL", "TRAIN", "WAVE", "ROCKET", "METERS" …` (`art`) | The names of the pieces. |
+| `const DANCE: usize = 10` (`art`) | The DANCE piece: a string of dancers that moves around. |
+| `fn cells_for(db: f64) -> usize` (`art`) | Gives the number of cells lit on a METERS row for `db` dBFS: 3 dB a cell, 14 cells from −42 to 0 dBFS. |
+| `fn frame(p: usize, t: u64, lr: Option<(f64, f64)>) -> String` (`art`) | Gives piece `p` at step `t`: 32 characters, row one then row two. |
+| `fn piece_at(secs: u64, lane: u64) -> usize` (`art`) | Gives the piece that plays at `secs` (seconds since the epoch, or any clock). |
+| `fn chat_group() -> Ipv4Addr` | Gives 239.40.&lt;host octet 4>.2: the room's group, beside the M5040G's .1. |
+| `fn gen_sdp() -> String` | Gives the generator's SDP (ST 2110-40 / RFC 8331: smpte291/90000, its DID_SDID pairs, 100 frames a second). |
+| `fn tc100(n: u64) -> wbs_generators::ltc::Tc` | Gives the timecode of TC100 frame `n` of the UTC day, as the TCG labels it. |
+| `fn plug()` (`plugin`) | Registers the ANC plugin and declares its parameters. |
+| `fn params() -> Vec<wbs_plugin::params::Param>` (`plugin`) | Gives the ANC parameters for the registry: anc/…. |
+| `fn sdp_dest(sdp: &str) -> Option<(Ipv4Addr, u16)>` | Gives the (group, port) of the first m= line of an SDP. |
+| `fn sdp_fps(sdp: &str) -> Option<u64>` | Gives the exactframerate of an SDP, rounded to whole frames (30000/1001 → 30). |
+| `const TC_NAME: &str = "TC100 UTC"` | The name of the timecode on the face and in the SDP. |
+| `fn default_group() -> Ipv4Addr` | Gives 239.40.&lt;host octet 4>.1: the "40" of ST 2110-40, and a group that is special to this machine. |
+| `fn tc_of(frames_today: u64, r: Rate) -> Tc` | Gives the timecode of a frame count since UTC midnight, at rate `r`. |
+| `fn status() -> Value` | Gives the reply of GET /api/anc: the generator, the receiver and the ST 2110-40 sources that Discovery heard. |
+| `fn devices() -> Vec<wbs_plugin::Device>` | Gives the generator and the receiver as devices of the plugin (GET /api/plugins): their group:port, and what the receiver takes. |
+| `fn announce()` | Makes the announcements of the generator and the chat room current (none while off or refused). |
+| `fn would_start(o: &Map<String, Value>) -> bool` | Tells if this POST /api/anc body starts a sender: the generator on (`gen.enable: true`), the chat room on (`chat.enable: true`) or a chat line (which turns the room on). |
+| `fn post(o: &Map<String, Value>) -> Result<Value, String>` | Applies POST /api/anc to the generator and the receiver, saves the settings and gives the new status. |
+| `fn start()` | Loads the saved settings, then starts the generator, receiver, chat room, song and SAP threads. |
+
+Crate [`wbs-captions`](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main/rust/captions/src)
+
+| Public item | What it does |
+|---|---|
+| `fn status() -> Value` | Gives the state for GET /api/captions. |
+| `fn devices() -> Vec<wbs_plugin::Device>` | Gives the M5040C as a device: one input, the audio sent on and the captions. |
+| `fn post(d: &Map<String, Value>) -> Result<Value, String>` | Does one POST /api/captions, saves the settings and answers with the state. |
+| `struct CaptionsPost` (`body`) | The POST /api/captions body. |
+| `fn parse(d: &Map<String, Value>) -> Result<CaptionsPost, String>` (`body`) | Reads a POST body, whole, before anything changes. |
+| `fn plug()` | Plugs the M5040C into the host, and starts it 3 s later, when the MXL engine is up. |
+| `enum State` (`types`) | What the recognizer does now. |
+| `struct CaptionRow` (`types`) | One caption row: a CEA-608 row of at most 32 characters. |
+| `struct CaptionModel` (`types`) | A model that the captioner can use. |
+| `struct Captions` (`types`) | The GET /api/captions reply: the settings, the recognizer, the two outputs and the rows of the last five minutes. |
+| `const AUDIO_FLOW: &str = "wbs-captions-audio"` | The MXL flow of the audio sent on. |
+| `const MAIN: &str = "wbs-flow-master-stereo"` | The input of a new captioner: the bus that the XTM's meters listen to. |
+| `const KEEP_S: f64 = 300.0` | The seconds that a row is kept. |
+| `fn purge(&mut self, now: f64)` (`Caps`) | Drops the rows older than five minutes. |
+| `fn say(&mut self, at: f64, end: f64, text: &str) -> Vec<Row>` (`Caps`) | Adds the rows of one phrase said from `at` to `end`, and gives them. |
+| `fn start()` | Brings back the settings and starts the threads. |
+
+Crate [`wbs-speech`](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main/rust/speech/src)
+
+<details>
+<summary>27 public items</summary>
+
+| Public item | What it does |
+|---|---|
+| `const RATE: usize = 16_000` (`cut`) | The rate that Whisper hears. |
+| `struct Phrase` (`cut`) | One phrase: its audio (16 kHz mono) and the time of its first and last sample (unix seconds). |
+| `fn join(&mut self, n: Phrase)` (`cut`, `Phrase`) | Adds the phrase that came after this one, with the quiet between them (max. half a second). |
+| `struct Cutter` (`cut`) | The cutter. |
+| `fn push(&mut self, audio: &[f32], now: f64) -> Vec<Phrase>` (`cut`, `Cutter`) | Takes audio that ends at the time `now`, and gives the phrases that it ended. |
+| `struct To16k` (`cut`) | Changes a mono stream to 16 kHz with a windowed sinc (a low pass at 7.2 kHz). |
+| `fn new(rate: u32) -> To16k` (`cut`, `To16k`) | Makes the converter from `rate` Hz. |
+| `fn push(&mut self, x: &[f32]) -> Vec<f32>` (`cut`, `To16k`) | Takes a block and gives what it makes at 16 kHz. |
+| `struct Model` (`model`) | A model: its name, the size and the SHA-256 of its weights. |
+| `const MODELS: [Model; 6]` (`model`) | The models: three sizes, each for English only and for every language. |
+| `fn of(size: &str, lang: &str) -> &'static Model` (`model`, `Model`) | Gives the model for a size and a language. |
+| `fn name(&self) -> String` (`model`, `Model`) | Gives its name at Hugging Face: "base.en", "base". |
+| `fn dir(&self) -> PathBuf` (`model`, `Model`) | Gives its folder. |
+| `fn here(&self) -> bool` (`model`, `Model`) | Tells if the whole model is on the disk. |
+| `fn fetch(&self, go: &dyn Fn() -> bool, progress: &dyn Fn(f64)) -> Result<(), String>` (`model`, `Model`) | Downloads what is missing. |
+| `const ROW: usize = 32` (`rows`) | The longest row: a CEA-608 row. |
+| `fn rows_of(text: &str) -> Vec<String>` (`rows`) | Cuts a text into rows of at most ROW characters, between words (a longer word is cut). |
+| `fn timed(at: f64, end: f64, text: &str) -> Vec<(f64, f64, String)>` (`rows`) | Gives the rows of a text said from `at` to `end`: (start, end, text) of each, by its share of the letters. |
+| `const THREADS: usize = 4` (`whisper`) | The threads that the M5040C's recognizer may have. |
+| `const CATCH_S: usize = 18` (`whisper`) | The phrases that wait go in one look, up to this many seconds. |
+| `struct Ear` (`whisper`) | A loaded model. |
+| `fn load(dir: &std::path::Path, lang: &str) -> Result<Ear, String>` (`whisper`, `Ear`) | Loads the model in `dir` for `lang` ("en", "fr"). |
+| `fn hear(&mut self, pcm: &[f32]) -> Result<String, String>` (`whisper`, `Ear`) | Writes down what is said in `pcm` (16 kHz mono). |
+| `fn clean(text: &str) -> String` (`whisper`) | Takes out what repeats (three times the same words in a row are said once), and gives "" when no letter is left. |
+| `fn pool(most: usize) -> Option<rayon::ThreadPool>` (`whisper`) | Makes the pool that one Whisper thinks in: at most `most` threads and half the cores, at a low priority. |
+| `const SIZES: [&str; 3] = ["tiny", "base", "small"]` | The model sizes, and the languages that the faces offer (Whisper's own codes). |
+| `const LANGS: [&str; 12] = ["en", "fr", "es", "de", "it", "pt", "nl", "sv" …` | – |
+
+</details>
+
+Crate [`wbs-anc-wire`](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main/rust/wire/src)
+
+<details>
+<summary>62 public items</summary>
+
+| Public item | What it does |
+|---|---|
+| `struct Mark` (`dest`) | What a line has beside who, when and what. |
+| `fn pack(ids: &[String]) -> String` (`dest`) | Puts ids in the short form: the numbers of each kind together, runs as `1-3`. |
+| `fn unpack(s: &str) -> Vec<String>` (`dest`) | Reads the short form. |
+| `fn room(name: &str, mark: &Mark) -> usize` (`dest`) | The bytes of text that fit in one record of `name` with `mark`. |
+| `fn encode_marked(m: &Msg, mark: &Mark) -> Vec<u8>` (`dest`) | Gives the UDW of a line with its mark. |
+| `fn mark(udw: &[u8]) -> Mark` (`dest`) | Reads the mark of a record. |
+| `const REPEATS: u8 = 5` (`queue`) | How many times each record goes, and each how many ticks. |
+| `struct Queue` (`queue`) | What waits to go out: the records (with the sends left) and the CEA-608 pairs. |
+| `const fn new() -> Queue` (`queue`, `Queue`) | Makes an empty queue. |
+| `fn push(&mut self, m: Msg)` (`queue`, `Queue`) | Adds a row. |
+| `fn clear(&mut self)` (`queue`, `Queue`) | Forgets what waits. |
+| `fn is_empty(&self) -> bool` (`queue`, `Queue`) | Tells if nothing waits. |
+| `fn tick(&mut self) -> Vec<AncPacket>` (`queue`, `Queue`) | Gives the ANC packets of this tick, 25 a second (none: nothing to say). |
+| `struct AncPacket` (`st2110_40`) | One ST 291 ANC packet. |
+| `struct Decoded` (`st2110_40`) | A received ANC packet, with the result of its parity and checksum checks. |
+| `fn word10(v: u8) -> u16` (`st2110_40`) | Gives the 10-bit word of an 8-bit value: b8 even parity, b9 its complement. |
+| `fn parity_ok(w: u16) -> bool` (`st2110_40`) | Tells if the parity of this 10-bit word is correct. |
+| `fn checksum(words: &[u16]) -> u16` (`st2110_40`) | Gives the checksum word of these 10-bit words: the 9-bit sum, b9 = !b8. |
+| `fn payload(esn: u16, field: u8, pkts: &[AncPacket]) -> Vec<u8>` (`st2110_40`) | Gives the RFC 8331 payload (no RTP header) of these ANC packets. |
+| `struct Payload` (`st2110_40`) | A payload that was read: its header and the ANC packets, each with its parity and checksum results. |
+| `fn parse_payload(b: &[u8]) -> Option<Payload>` (`st2110_40`) | Reads an RFC 8331 payload (after the RTP header). |
+| `const RTP_HEADER: usize = 12` (`st2110_40`) | The length of an RTP header with no CSRC and no extension. |
+| `fn rtp_header(marker: bool, pt: u8, seq: u16, ts: u32, ssrc: u32) -> [u8; 12]` (`st2110_40`) | Gives a 12-byte RTP header (version 2). |
+| `type Rtp<'a> = (bool, u8, u16, u32, u32, &'a [u8])` (`st2110_40`) | The header fields of an RTP packet and its payload (after the CSRCs and the extension, with no padding). |
+| `fn parse_rtp(b: &[u8]) -> Option<Rtp<'_>>` (`st2110_40`) | Reads an RTP packet: (marker, payload type, sequence, timestamp, ssrc, payload). |
+| `struct Rate` (`st2110_40`) | A frame rate: numerator / denominator, nominal whole frames, drop-frame timecode. |
+| `fn nominal(&self) -> u32` (`st2110_40`, `Rate`) | Gives the rate rounded up to whole frames (29.97 → 30). |
+| `fn drop_frame(&self) -> bool` (`st2110_40`, `Rate`) | Tells if the rate uses drop-frame timecode (29.97, 59.94). |
+| `fn cdp_code(&self) -> u8` (`st2110_40`, `Rate`) | Gives the CEA-708 cdp_frame_rate code (29.97 for an unknown rate). |
+| `fn label(&self) -> String` (`st2110_40`, `Rate`) | Gives the rate as text ("25", "29.97"). |
+| `struct Tc` (`st2110_40`) | Timecode: hours, minutes, seconds, frames, drop-frame. |
+| `const ATC_DID: u8 = 0x60` (`st2110_40`) | The DID of SMPTE ST 12-2 ATC (DID 0x60, SDID 0x60). |
+| `const ATC_SDID: u8 = 0x60` (`st2110_40`) | The SDID of ST 12-2 ATC. |
+| `fn atc_udw(tc: Tc) -> Vec<u8>` (`st2110_40`) | Gives the 16 ATC UDWs of a timecode (DBB1 = ATC_LTC, no binary groups). |
+| `fn atc_from_word(bits: &[bool; 80]) -> Vec<u8>` (`st2110_40`) | Gives the ATC of an LTC word as the TCG writes it (bits 0-63, one nibble in each UDW, DBB1 ATC_LTC). |
+| `fn atc_sub(udw: &[u8]) -> u8` (`st2110_40`) | Gives the frame in its group at the high rates: bit 27 (1) and bit 43 (2) of the word. |
+| `fn atc_read(udw: &[u8]) -> Option<Tc>` (`st2110_40`) | Reads the timecode from 16 ATC UDWs. |
+| `const CDP_DID: u8 = 0x61` (`st2110_40`) | The DID of the CEA-708 caption distribution packet (DID 0x61, SDID 0x01), which carries the CEA-608 field 1 bytes. |
+| `const CDP_SDID: u8 = 0x01` (`st2110_40`) | The SDID of the CEA-708 CDP. |
+| `fn odd(b: u8) -> u8` (`st2110_40`) | Gives a CEA-608 byte with odd parity in b7. |
+| `fn cdp(rate: Rate, seq: u16, cc1: [u8; 2]) -> Vec<u8>` (`st2110_40`) | Gives a CEA-708 CDP with one CEA-608 field 1 pair, a null field 2 pair and DTVCC padding, with its checksum. |
+| `fn cdp_read(udw: &[u8]) -> Option<(u16, bool, Vec<[u8; 2]>)>` (`st2110_40`) | Reads a CDP: its sequence counter, if its checksum is correct, and its valid field 1 608 byte pairs (with no parity). |
+| `const TEXT_DID: u8 = 0x50` (`st2110_40`) | The DID of the user's metadata (DID 0x50, SDID 0x01: the "user application" type 2 range of ST 291). |
+| `const TEXT_SDID: u8 = 0x01` (`st2110_40`) | The SDID of the user's metadata. |
+| `const CHAT_SDID: u8 = 0x02` (`st2110_40`) | The SDID of an M5040T chat line (DID 0x50, SDID 0x02, the same user range as the metadata). |
+| `fn name_of(did: u8, sdid: u8) -> &'static str` (`st2110_40`) | Gives the name of a DID / SDID. |
+| `const DEFAULT_PORT: u16 = 5040` | The default UDP port: 5040 ("-40"). |
+| `const FPS: u64 = 100` | TC100: 100 frames a second. |
+| `const PT: u8 = 100` | The RTP payload type of the packets. |
+| `const MAX_NAME: usize = 32` | The max. bytes of a name in a packet. |
+| `const MAX_UDW: usize = 255` | The max. bytes of a whole UDW (ST 291 Data_Count is 8 bits). |
+| `const FORMAT: u8 = 1` | The first byte of a chat UDW: the format of its fields. |
+| `const FIXED: usize = 1 + (2 + 4) + (2 + 4) + (2 + 8) + 2 + 2` | The bytes of a record before its name and text: the format byte, SENDER, SEQ, TIME, and the tag and length of NAME and TEXT. |
+| `fn grain_of(pkts: &[AncPacket]) -> Vec<u8>` | Gives the MXL grain of these ANC packets: their RFC 8331 payload from the Length field on (the SDK does not store the RTP header and the extended sequence number). |
+| `fn chat_packets(payload: &[u8]) -> Vec<AncPacket>` | Gives the chat packets (50 / 02, good checksum) of an RFC 8331 payload. |
+| `fn grain_packets(grain: &[u8]) -> Vec<AncPacket>` | Gives the chat packets of one MXL grain (the payload from its Length field on). |
+| `fn cut(s: &str, max: usize) -> &str` | Cuts a string to at most `max` bytes, on a character. |
+| `struct Msg` | One chat line on the wire, as its metadata fields: who (SENDER, NAME), its number (SEQ), when (TIME) and what (TEXT; empty = presence). |
+| `fn encode(m: &Msg) -> Vec<u8>` | Gives the UDW of a chat line: the format byte, then SENDER, SEQ, TIME, NAME and (when there is text) TEXT. |
+| `fn decode(udw: &[u8]) -> Option<Msg>` | Reads the UDW of a chat line. |
+| `fn caption_burst(text: &str) -> Vec<[u8; 2]>` | Gives the CEA-608 pairs of one caption row: roll-up 2 rows and a carriage return, then the text. |
+| `fn out_socket() -> std::io::Result<UdpSocket>` | Opens the generator's UDP socket: multicast TTL (WBS_AES67_TTL, default 16), loopback on, the host's interface. |
+
+</details>
+
+Crate [`wbs-anc`](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main/rust/src)
+
+| Public item | What it does |
+|---|---|
+| `const W: usize = 16` (`art`) | The number of columns in a row. |
+| `const METERS: usize = 5` (`art`) | The METERS piece (the L and R of the main meters). |
+| `const NAMES: [&str; 11] = ["FISH", "BALL", "TRAIN", "WAVE", "ROCKET", "METERS" …` (`art`) | The names of the pieces. |
+| `const DANCE: usize = 10` (`art`) | The DANCE piece: a string of dancers that moves around. |
+| `fn cells_for(db: f64) -> usize` (`art`) | Gives the number of cells lit on a METERS row for `db` dBFS: 3 dB a cell, 14 cells from −42 to 0 dBFS. |
+| `fn frame(p: usize, t: u64, lr: Option<(f64, f64)>) -> String` (`art`) | Gives piece `p` at step `t`: 32 characters, row one then row two. |
+| `fn piece_at(secs: u64, lane: u64) -> usize` (`art`) | Gives the piece that plays at `secs` (seconds since the epoch, or any clock). |
+| `fn chat_group() -> Ipv4Addr` | Gives 239.40.&lt;host octet 4>.2: the room's group, beside the M5040G's .1. |
+| `fn gen_sdp() -> String` | Gives the generator's SDP (ST 2110-40 / RFC 8331: smpte291/90000, its DID_SDID pairs, 100 frames a second). |
+| `fn tc100(n: u64) -> wbs_generators::ltc::Tc` | Gives the timecode of TC100 frame `n` of the UTC day, as the TCG labels it. |
+| `fn plug()` (`plugin`) | Registers the ANC plugin and declares its parameters. |
+| `fn params() -> Vec<wbs_plugin::params::Param>` (`plugin`) | Gives the ANC parameters for the registry: anc/…. |
+| `fn sdp_dest(sdp: &str) -> Option<(Ipv4Addr, u16)>` | Gives the (group, port) of the first m= line of an SDP. |
+| `fn sdp_fps(sdp: &str) -> Option<u64>` | Gives the exactframerate of an SDP, rounded to whole frames (30000/1001 → 30). |
+| `const TC_NAME: &str = "TC100 UTC"` | The name of the timecode on the face and in the SDP. |
+| `fn default_group() -> Ipv4Addr` | Gives 239.40.&lt;host octet 4>.1: the "40" of ST 2110-40, and a group that is special to this machine. |
+| `fn tc_of(frames_today: u64, r: Rate) -> Tc` | Gives the timecode of a frame count since UTC midnight, at rate `r`. |
+| `fn status() -> Value` | Gives the reply of GET /api/anc: the generator, the receiver and the ST 2110-40 sources that Discovery heard. |
+| `fn devices() -> Vec<wbs_plugin::Device>` | Gives the generator and the receiver as devices of the plugin (GET /api/plugins): their group:port, and what the receiver takes. |
+| `fn announce()` | Makes the announcements of the generator and the chat room current (none while off or refused). |
+| `fn would_start(o: &Map<String, Value>) -> bool` | Tells if this POST /api/anc body starts a sender: the generator on (`gen.enable: true`), the chat room on (`chat.enable: true`) or a chat line (which turns the room on). |
+| `fn post(o: &Map<String, Value>) -> Result<Value, String>` | Applies POST /api/anc to the generator and the receiver, saves the settings and gives the new status. |
+| `fn start()` | Loads the saved settings, then starts the generator, receiver, chat room, song and SAP threads. |
+
+### Face
+
+| Export | File | What it is |
+|---|---|---|
+| `const SEATS` | [web/anc.ts](web/anc.ts) | The talkers' seats beside mine. |
+| `const fresh` | [web/anc.ts](web/anc.ts) | Gives an empty reply (all off, no Tap). |
+| `const say` | [web/anc.ts](web/anc.ts) | Says a line in the chat room (it turns the room on). |
+| `const setSeat` | [web/anc.ts](web/anc.ts) | Sets one seat (0-4) and leaves the others: a typed address, a pick from the list, the person it keeps, or a label. |
+| `const anc` | [web/anc.ts](web/anc.ts) | The one state of the ANC face. |
+| `captionsRows(host)` | [web/captions-face.ts](web/captions-face.ts) | Draws the rows into the list: a new row comes at the foot, an old one goes from the top, and the others stay. |
+| `captionsHtml()` | [web/captions-face.ts](web/captions-face.ts) | Gives the HTML of the M5040C. |
+| `captionsClick(e, draw)` | [web/captions-face.ts](web/captions-face.ts) | Handles a click on the M5040C. |
+| `captionsApi(h)` | [web/captions-face.ts](web/captions-face.ts) | Gives the API call of an M5040C control, for the API hover. |
+| `captionsTick(host)` | [web/captions-face.ts](web/captions-face.ts) | Writes only what moves between two draws. |
+| `const captions` | [web/captions.ts](web/captions.ts) | The one state of the captioner. |
+| `class AncView` | [web/index.ts](web/index.ts) | The ANC bucket in the XTM: draws the two modules and handles their clicks. |
+
+`data-*` handles (the code looks for them): `data-acc`, `data-acc-row`, `data-acc-state`, `data-anc-addr`, `data-anc-chat`, `data-anc-clear`, `data-anc-edit`, `data-anc-gen`, `data-anc-me`, `data-anc-pick`, `data-anc-rx`, `data-anc-seat`, `data-anc-seat-name`, `data-anc-src`.
+
+`data-*` marks (the face writes them; the XTM's shell or CSS reads them): `data-rack-units`, `data-title`.
+<!-- /made:hooks -->
+
+## Build with it
+
+<!-- made:build -->
+The crate `wbs-anc` is a member of the workspace of the [Ward-Beck Audio Tap](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap), where this repo is `modules/ANC.WBSps.ca`. It builds there, not alone. Another crate of the workspace uses it with:
+
+```toml
+[dependencies]
+wbs-anc = { path = "../../ANC.WBSps.ca/rust" }
+```
+
+The example [rust/examples/use_it.rs](rust/examples/use_it.rs):
+
+```rust
+//! Writes one line of text as an ST 2110-40 payload, and reads it back.
+use wbs_anc_wire::{decode, encode, st2110_40::*, Msg};
+
+fn main() {
+    let line = Msg { sender: 1, seq: 1, time_ms: 0, name: "STUDIO".into(), text: "STAND BY".into() };
+    let packet = AncPacket { c: false, line: 12, hoffset: 0, stream: None, did: TEXT_DID, sdid: CHAT_SDID, udw: encode(&line) };
+    // These bytes go after the RTP header (st2110_40::rtp_header).
+    let bytes = payload(0, 0, &[packet]);
+    let back = parse_payload(&bytes).expect("a whole payload");
+    assert!(back.packets[0].checksum_ok);
+    assert_eq!(decode(&back.packets[0].pkt.udw), Some(line));
+    println!("{} bytes, DID {:02X} SDID {:02X}", bytes.len(), TEXT_DID, CHAT_SDID);
+}
+```
+
+Build and test:
+
+```sh
+git clone --recurse-submodules https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap && cd Ward-Beck-Audio-Tap
+cargo test -p wbs-anc -p wbs-captions -p wbs-speech -p wbs-anc-wire
+cargo run -p wbs-anc --example use_it
+
+# the face, in the XTM
+git clone --recurse-submodules https://github.com/WardBeckSystems/XTM.WBSps.ca && cd XTM.WBSps.ca
+npm install && npx vite
+```
+<!-- /made:build -->
+
+## Reuse it
+
+<!-- made:reuse -->
+- **As a Tap plugin**: `wbs-anc` plugs into the Audio Tap. Put it in the dependencies of `host/`; the host finds its `plug()`. Leave it out, and the Tap runs without it.
+- **As a Tap plugin**: `wbs-captions` plugs into the Audio Tap. Put it in the dependencies of `host/`; the host finds its `plug()`. Leave it out, and the Tap runs without it.
+- **As a Tap plugin**: `wbs-speech` plugs into the Audio Tap. Put it in the dependencies of `host/`; the host finds its `plug()`. Leave it out, and the Tap runs without it.
+- **As a Tap plugin**: `wbs-anc-wire` plugs into the Audio Tap. Put it in the dependencies of `host/`; the host finds its `plug()`. Leave it out, and the Tap runs without it.
+- **As a face**: the XTM mounts this repo as `ANC.WBSps.ca/`. The face imports the parts that it shares (the module shell, the dot screens) from the `src/` of the XTM, so it runs inside the XTM or a page with that folder. The XTM uses it so (`src/app.ts`):
+
+  ```ts
+  mountLazy(ancStageEl, () => import('../ANC.WBSps.ca/web'), (m, el) => new m.AncView(el).build());
+  ```
+- **Licence**: Apache 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). Keep the notices. Ward-Beck Systems is a trademark; the licence does not cover the name.
+<!-- /made:reuse -->
+
+- **The wire format:** the crate `wbs-anc-wire` (`rust/wire`) writes and reads ST 2110-40 packets, timecode, caption pairs
+  and text lines. See `rust/examples/use_it.rs`.
+- **Speech to text:** the crate `wbs-speech` (`rust/speech`) cuts audio into phrases, runs Whisper and gives timed caption
+  rows. The M5040C and the C303 are built on it.
+- **In the Tap:** `wbs_anc::plug()` adds the generator, the receiver and the chat room, and `wbs_captions::plug()` adds the
+  captioner. The crates take their versions from the Tap's workspace.
+- **As a face:** `AncView` in `web/index.ts` draws the four modules into an element.
+- It is not a plugin for an audio program, and not an insert.
+
+## Test
+
+<!-- made:test -->
+The tests and the procedure by hand: [TEST.md](TEST.md). From the XTM's folder:
+
+```sh
+node tools/module-test.mjs ANC.WBSps.ca
+```
+<!-- /made:test -->
+
 ## Closed captions
 
 The user asked for it (user, 2026-12-14: "build a rust audio to closed captions", "use an open source voice to text
@@ -92,83 +662,6 @@ POST /api/captions   {"enable": true, "send": false, "src": "<MXL flow>", "size"
 | SEND | The captions to the network too. |
 | CAPTIONS | The rows, newest at the foot, with the time that each was said (UTC). CLEAR takes them away. |
 
-## How to use
-
-In the XTM, open MOIP → ANC. To see data go round with no other equipment, push SEND on the M5040G, then pick M5040G
-(THIS TAP) at SOURCE on the M5040R. SEND and CHAT go out on the network.
-
-## Controls
-
-M5040G (the generator):
-
-| Control | What it does |
-|---|---|
-| SEND | Turns the generator on and off. The lamp is green while it sends and red on an error. |
-| TC, CC, META | Turn the timecode, the captions and the metadata on and off. |
-| ART | Puts random moving ASCII art (`rust/src/art.rs`, 10 pieces) in place of the caption and the metadata. A new piece plays each 12 s (user, 2026-12-12: "a bunch of randome moving asci art as well"). |
-| TC100 UTC | The timecode that goes out. Green while it sends. |
-| CAPTION | The caption (max. 32 characters). Click it to type into a box (user, 2026-12-12: "in the caption and meta data I would like to be able to type into a box"). ENTER or a click elsewhere keeps the text. Escape keeps the old text. |
-| METADATA | The metadata (max. 255 characters). Click it to type. An empty METADATA sends the song that plays. |
-
-M5040R (the receiver):
-
-| Control | What it does |
-|---|---|
-| SOURCE | The stream that it takes. Click it to see the list: M5040G (THIS TAP) and each ST 2110-40 stream that Discovery heard. A pick turns RECEIVE on. |
-| RECEIVE | Joins the stream and lets it go. The lamp is green while packets come and red on errors. |
-| TIMECODE, CAPTION, METADATA | What came. |
-| DID SDID | Each DID / SDID that came, with its name. Its lamp is lit while it comes. |
-| ERRORS (SEQ, PAR, SUM) | Sequence gaps, parity errors, and checksum errors with bad CDPs and short payloads. Click to set the counts to zero. |
-
-M5040T (the chat room):
-
-| Control | What it does |
-|---|---|
-| CHAT | Joins and leaves the room: my presence goes out and the five seats listen. Saying a line turns it on. The lamp is green in the room, red on an error or a refusal. |
-| MXL | Writes each talker's lines as an MXL data flow (on by default). The lamp is green while the room writes, red on an MXL error. Without libmxl the key is dark and cannot be pressed: the room works over the network alone. |
-| SEAT | A setting ring: ME, then SEAT 2 … 6. BACK and NEXT step round it; a click on its screen gives the list. It picks the row that ADDRESS shows; a click on a row picks it too, and the picked row glows. |
-| ADDRESS | The picked seat's address on a red screen: the place (`239.40.7.2:5040`, `MXL:<flow id>`, THIS TAP or NONE) and, on the second row, the person it keeps (`/<sender>`, else ANY TALKER). Click it to type an address on the dot keyboard; ENTER sets the seat, and an empty address or NONE empties it. On ME it shows my own address in green, to give the other people. |
-| Row 1 (me) | My name on yellow and my last line. Click the line to type a new one on the dot keyboard; ENTER sends it at once. Click the name to rename me. |
-| Rows 2-6 (the talkers) | Each talker's name on yellow (the seat's label, else the name the talker sends), a lamp lit for 5 s after a line, and the last line. Click the name to type the seat's label. Click the row for the list: NONE, TYPE AN ADDRESS, THIS TAP (a test on one box), an ST 2110-40 stream that Discovery heard, or an MXL data flow on this machine (MXL …). |
-| TRANSCRIPT | The last lines, oldest first: each line's time (the sender's TIME as TC100 UTC, to the second), who and what; mine green, the talkers' red. The hover gives the whole timecode, the sender id and the line number. |
-
-Without the Tap, each module shows **NO TAP**.
-
-## API
-
-```
-GET  /api/anc   {gen: {...}, rx: {...}, sources: [{key, name, protocol}]}
-POST /api/anc   {"gen": {"enable": true, "tc": true, "cc": true, "meta": true, "art": false, "text": "...", "caption": "...", "name": "...", "group": "239.40.1.1", "port": 5040}}
-POST /api/anc   {"rx": {"enable": true, "src": "<Discovery key>"}}  or  {"rx": {"group": "239.40.1.1", "port": 5040}}  or  {"rx": {"clear": true}}
-POST /api/anc   {"chat": {"enable": true, "name": "ANTHONY", "line": "STAND BY", "clear": false, "mxl": true,
-                          "seats": [{"addr": "239.40.7.2:5040/1A2B3C4D", "name": "PRODUCER"}, {"addr": "mxl:<flow id>"}, {"src": "<Discovery key>"}, {"src": "@own"}, {"addr": "NONE"}]}}
-```
-
-`GET` fields:
-
-| Field | Contents |
-|---|---|
-| `gen` | `enable`, `name`, `caption`, `song`, `text`, `art`, `art_names`, `cap_now`, `meta_now`, `rate`, `tc`, `cc`, `meta`, `group`, `port`, `frames`, `timecode`, `error`, `dest`, `up_s`, `refused` |
-| `rx` | `enable`, `src`, `src_name`, `group`, `port`, `packets`, `anc`, `pps`, `seq_gaps`, `parity_errors`, `checksum_errors`, `truncated`, `not_anc`, `cdp_bad`, `from`, `pt`, `fps`, `age_s` (−1: nothing yet), `timecode`, `caption`, `text`, `error`, `dids[]` (`did`, `sdid`, `name`, `count`, `line`, `age_s`) |
-| `chat` | `enable`, `name`, `line` (my last line), `addr` (my address), `sender` (my sender id), `group`, `port`, `dest`, `sent`, `error`, `rate`, `refused`, `mxl` (the setting), `mxl_on` (it writes: the setting and libmxl loaded), `mxl_loaded`, `mxl_flow` (my flow id), `mxl_grains`, `mxl_error`, `mxl_sources[]` (the MXL data flows on this machine: `key` = `mxl:<flow id>`, `name`, `protocol` MXL), `transcript` (the path of `anc-chat.jsonl`), `seats[]` (`src`, `src_name`, `name`, `talker`, `shown`, `group`, `port`, `packets`, `lines`, `age_s`, `line_age_s`, `last_line`, `error`, `kind` = `""` / `net` / `mxl`, `mxl_flow`, `addr`, `sender` (the person it keeps, `""` = anyone), `heard_sender`), `lines[]` (the last 50, oldest first: `at` and `tc` (the line's TIME), `heard`, `seat` 0 = me, `sender`, `name`, `text`, `seq`) |
-| `sources` | Each ST 2110-40 stream that Discovery heard: `key`, `name`, `protocol` |
-
-`POST` limits: `name` max. 64 characters, `caption` max. 32, `text` max. 255, `group` an IPv4 address, `port` 1 … 65535.
-`POST {"gen": {"enable": true}}`, `{"chat": {"enable": true}}` and `{"chat": {"line": "…"}}` answer 409 `{refused}`
-while the install profile allows no transmitter. In `chat`: `name` max. 32 bytes; `seats` up to 5, `null` leaves a
-seat; `addr` is an address as above; `src` is a Discovery key, `@own` (this Tap's room), `mxl:<flow id>` (an MXL data
-flow) or `""` (an empty seat); `sender` (8 hex digits, `""` = anyone) sets the person a seat keeps.
-
-Each line is logged once, in the Tap's log (`anc-chat`, `<TC100> NAME: text`, the TC100 of the line's TIME) and in
-`anc-chat.jsonl` beside the log (one JSON object a line, with no time limit). How long the log is kept is not decided
-yet (owner, 2026-12-14); until then it stays so: the file keeps every line, the Tap keeps the last 200 in memory, the
-API gives the last 50 and the face shows the last 12.
-
-The Tap keeps the settings in `anc.json` beside its log (the room: CHAT, MXL, my name and the seats). The parameters
-`anc/gen/enable`, `anc/gen/meta`, `anc/gen/caption`, `anc/gen/text`, `anc/gen/art`, `anc/rx/enable`, `anc/rx/src`,
-`anc/chat/enable`, `anc/chat/name`, `anc/chat/line` and `anc/chat/mxl` give the same settings to IS-07, IS-12, the
-API card and LOGIC.
-
 ## MXL
 
 The room writes each talker's chat ANC as an MXL data flow (issue #1: "ANC being written and created as MXL flows"):
@@ -193,17 +686,6 @@ this machine, not a network transmitter: the install profile's refusal stops the
 The packets were written from RFC 8331, ST 12-2 and CEA-708 only. The
 [NEOAdvancedTechnology ST 2110-40 Wireshark dissector](https://github.com/NEOAdvancedTechnology/smpte2110-40-dissector)
 (GPL) reads them. None of its code is in this repo.
-
-## Reuse it
-
-- **The wire format:** the crate `wbs-anc-wire` (`rust/wire`) writes and reads ST 2110-40 packets, timecode, caption pairs
-  and text lines. See `rust/examples/use_it.rs`.
-- **Speech to text:** the crate `wbs-speech` (`rust/speech`) cuts audio into phrases, runs Whisper and gives timed caption
-  rows. The M5040C and the C303 are built on it.
-- **In the Tap:** `wbs_anc::plug()` adds the generator, the receiver and the chat room, and `wbs_captions::plug()` adds the
-  captioner. The crates take their versions from the Tap's workspace.
-- **As a face:** `AncView` in `web/index.ts` draws the four modules into an element.
-- It is not a plugin for an audio program, and not an insert.
 
 ## Files
 
