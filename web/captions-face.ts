@@ -96,7 +96,7 @@ export function captionsHtml(): string {
     <div class="acc-set${c ? '' : ' ir-idle'}">
       <div class="wbs-mod-grp" data-title="INPUT"><div class="anc-row"><i class="anc-lamp${hears ? ' lit' : ''}" title="${c ? `${c.dbfs} dBFS` : ''}"></i>
         <span class="anc-screen" data-acc="src" role="button" tabindex="0" title="${esc(c ? `${c.src_label || c.src || 'No input'}: click to pick what it listens to` : '')}">${dotName(c ? c.src_label || c.src || 'NO INPUT' : 'NO TAP', COLS, '', hears ? 'green' : 'red')}</span></div></div>
-      <div class="wbs-mod-grp" data-title="SPEECH TO TEXT"><div class="anc-row"><i class="anc-lamp${fault ? ' bad' : live ? ' lit' : ''}" title="${esc(fault || (c ? `${c.lag_s} s from the last word to the text${c.dropped ? `, ${c.dropped} phrases lost: take a smaller model` : ''}` : ''))}"></i>
+      <div class="wbs-mod-grp" data-title="${st === 'OFF' ? 'SPEECH TO TEXT' : 'WHISPER'}"><div class="anc-row"><i class="anc-lamp${fault ? ' bad' : live ? ' lit' : ''}" title="${esc(fault || (c ? `${c.lag_s} s from the last word to the text${c.dropped ? `, ${c.dropped} phrases lost: take a smaller model` : ''}` : ''))}"></i>
         <span data-acc-state>${dotName(fault && c?.state !== 'download' ? fault : st, COLS, '', fault ? 'red' : ink)}</span></div></div>
       <div class="wbs-mod-grp" data-title="MODEL"><span class="anc-screen" data-acc="size" role="button" tabindex="0" title="A larger model hears better and works harder">${dotName(c ? `${c.size} ${model?.here ? '' : `${model?.mb} MB`}`.trim() : ' ', COLS, '', 'red')}</span></div>
       <div class="wbs-mod-grp" data-title="LANGUAGE"><span class="anc-screen" data-acc="lang" role="button" tabindex="0" title="The language that is spoken">${dotName(c ? LANG[c.lang] ?? c.lang : ' ', COLS, '', 'red')}</span></div>
@@ -144,7 +144,7 @@ export function captionsClick(e: Event, draw: () => void): boolean {
 export function captionsApi(h: HTMLElement): ApiTarget | null {
   const k = h.dataset?.acc, c = captions.c;
   if (!k || !c) return null;
-  const module = 'M5040C ANC closed captioner', does = 'Speech to text on this machine: each row an ANC record with the time it was said (DID 50 / SDID 02) and CEA-608 (61 / 01)';
+  const module = 'M5040C ANC closed captioner', does = 'Speech to text on this machine (Whisper): each row an ANC record with the time it was said (DID 50 / SDID 02) and CEA-608 (61 / 01)';
   const to = (control: string, value: string, range: string, body: unknown): ApiTarget => ({ module, does, control, value, range, method: 'POST', path: '/api/captions', body, read: `/api/captions → .${k}` } as ApiTarget);
   if (k === 'enable') return to('CAPTION', String(c.enable), 'true | false', { enable: !c.enable });
   if (k === 'send') return to('SEND', String(c.send), 'true | false', { send: !c.send });

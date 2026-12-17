@@ -70,7 +70,7 @@
         "PICK the sound at INPUT.",
         "PICK the spoken language at LANGUAGE.",
         "PUSH CAPTION to start.",
-        "WATCH SPEECH TO TEXT: it may download first.",
+        "WATCH WHISPER: it may download first.",
         "WATCH CAPTIONS UTC fill with the words."
       ]
     }

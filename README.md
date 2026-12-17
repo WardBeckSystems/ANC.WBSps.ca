@@ -115,7 +115,7 @@ Open the XTM at [#anc](https://xtm.wbsps.ca/#anc). The [Ward-Beck Audio Tap](htt
 1. PICK the sound at INPUT.
 2. PICK the spoken language at LANGUAGE.
 3. PUSH CAPTION to start.
-4. WATCH SPEECH TO TEXT: it may download first.
+4. WATCH WHISPER: it may download first.
 5. WATCH CAPTIONS UTC fill with the words.
 <!-- /made:use -->
 
