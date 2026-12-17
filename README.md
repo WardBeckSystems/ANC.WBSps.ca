@@ -71,6 +71,14 @@ stream. `/<sender>` after it (1 to 8 hex digits) keeps only that person's lines.
 <img src="docs/bucket.png" alt="The whole bucket: ANC in the XTM" width="100%">
 <!-- /made:bucket -->
 
+## Its board
+
+<!-- made:board -->
+Hold the model number M5040G for 0.6 s: the board opens.
+
+<img src="docs/pcb.png" alt="The board: IN, GUIDE, CIRCUIT, SETTINGS, OUT" width="100%">
+<!-- /made:board -->
+
 ## How to use
 
 <!-- made:use -->
