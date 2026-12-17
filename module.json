@@ -50,7 +50,8 @@
         "PUSH CHAT to join the room.",
         "PICK an empty row in ROOM.",
         "PICK a person's stream in the list.",
-        "PICK your line, the top one, to type.",
+        "PICK your line, the top one.",
+        "TYPE your words.",
         "PUSH the Enter key to send it.",
         "WATCH TRANSCRIPT show your words."
       ]
@@ -69,7 +70,7 @@
         "PICK the sound at INPUT.",
         "PICK the spoken language at LANGUAGE.",
         "PUSH CAPTION to start.",
-        "WATCH WHISPER. The first time, it downloads.",
+        "WATCH SPEECH TO TEXT: it may download first.",
         "WATCH CAPTIONS UTC fill with the words."
       ]
     }

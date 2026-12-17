@@ -105,16 +105,17 @@ Open the XTM at [#anc](https://xtm.wbsps.ca/#anc). The [Ward-Beck Audio Tap](htt
 1. PUSH CHAT to join the room.
 2. PICK an empty row in ROOM.
 3. PICK a person's stream in the list.
-4. PICK your line, the top one, to type.
-5. PUSH the Enter key to send it.
-6. WATCH TRANSCRIPT show your words.
+4. PICK your line, the top one.
+5. TYPE your words.
+6. PUSH the Enter key to send it.
+7. WATCH TRANSCRIPT show your words.
 
 **M5040C ANC Closed Captioner**
 
 1. PICK the sound at INPUT.
 2. PICK the spoken language at LANGUAGE.
 3. PUSH CAPTION to start.
-4. WATCH WHISPER. The first time, it downloads.
+4. WATCH SPEECH TO TEXT: it may download first.
 5. WATCH CAPTIONS UTC fill with the words.
 <!-- /made:use -->
 
