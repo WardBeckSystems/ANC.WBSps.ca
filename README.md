@@ -168,7 +168,7 @@ Without the Tap, each module shows **NO TAP**.
 | M5040C | in | `wbs-flow-master-stereo` | – | – |
 | M5040C | out | `wbs-captions-audio` | – | – |
 
-Control by a protocol: each line of [Parameters](#parameters) has the same path in NMOS IS-12, NMOS IS-07 (a tally), Ember+ and SMPTE ST 2138. By RPC, `anc/gen/enable` is `GetAncGenEnable` and `SetAncGenEnable`.
+Control by a protocol: each line of [Parameters](#parameters) has the same path in NMOS IS-12, NMOS IS-07 (a tally), Ember+ and SMPTE ST 2138. By RPC, `anc/gen/enable` is `GetAncGenEnable` and `SetAncGenEnable`; by OSC, the address `/anc/gen/enable`.
 <!-- /made:io -->
 
 ## API
