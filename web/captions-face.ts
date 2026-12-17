@@ -1,6 +1,6 @@
 /*! Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). */
 /**
- * The face of the ACC-40 ANC closed captioner, the fourth module of the ANC rack (MOIP → ANC).
+ * The face of the M5040C ANC closed captioner, the fourth module of the ANC rack (MOIP → ANC).
  *
  * Why: the user asked for it (user, 2026-12-14: "build a rust audio to closed captions", "voice to text recognition over
  * time"). The other modules of the rack are in index.ts, which draws this one beside them.
@@ -21,7 +21,7 @@ import type { CaptionRow } from './api-types';
 
 /** The characters of a screen, of a time, and of a caption row (a CEA-608 row). */
 const COLS = 16, TC_COLS = 8, ROW_COLS = 32;
-/** The main bus: the sound of the main meters, and the INPUT of a new ACC-40. */
+/** The main bus: the sound of the main meters, and the INPUT of a new M5040C. */
 const MAIN_BUS = 'wbs-flow-master-stereo';
 /** The rows that the list keeps in the page. */
 const ROWS = 24;
@@ -79,7 +79,7 @@ export function captionsRows(host: HTMLElement): void {
   if (foot || !els.length) log.scrollTop = log.scrollHeight;
 }
 
-/** Gives the HTML of the ACC-40. */
+/** Gives the HTML of the M5040C. */
 export function captionsHtml(): string {
   const c = captions.c;
   const key = (on: boolean, k: string, label: string, title: string) =>
@@ -90,8 +90,8 @@ export function captionsHtml(): string {
   const [st, ink] = stateText();
   const model = c?.models.find((m) => m.size === c.size);
   const rows = c?.rows.length ?? 0;
-  return `<section class="wbs-mod ir-mod anc-mod anc-acc" data-rack-units="3" style="--rack-units:3" aria-label="ACC-40 ANC closed captioner">
-    <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span>ACC-40</span></div>
+  return `<section class="wbs-mod ir-mod anc-mod anc-acc" data-rack-units="3" style="--rack-units:3" aria-label="M5040C ANC closed captioner">
+    <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span>M5040C</span></div>
     <div class="wbs-mod-does">CLOSED CAPTIONS</div>
     <div class="acc-set${c ? '' : ' ir-idle'}">
       <div class="wbs-mod-grp" data-title="INPUT"><div class="anc-row"><i class="anc-lamp${hears ? ' lit' : ''}" title="${c ? `${c.dbfs} dBFS` : ''}"></i>
@@ -113,7 +113,7 @@ function send(change: Parameters<typeof captions.set>[0], draw: () => void): voi
   void captions.set(change).then((e) => { failed = e; draw(); });
 }
 
-/** Handles a click on the ACC-40. Gives true when it was one. */
+/** Handles a click on the M5040C. Gives true when it was one. */
 export function captionsClick(e: Event, draw: () => void): boolean {
   const el = (e.target as HTMLElement).closest<HTMLElement>('[data-acc]');
   const c = captions.c;
@@ -136,15 +136,15 @@ export function captionsClick(e: Event, draw: () => void): boolean {
     choices = c.langs.map((l) => ({ value: l, label: LANG[l] ?? l.toUpperCase() }));
   }
   const now = k === 'src' ? c.src : k === 'size' ? c.size : c.lang;
-  openDotMenu(el, choices, now, (v) => send({ [k]: v }, draw), undefined, `ACC-40 ${k === 'src' ? 'input' : k === 'size' ? 'model' : 'language'}`);
+  openDotMenu(el, choices, now, (v) => send({ [k]: v }, draw), undefined, `M5040C ${k === 'src' ? 'input' : k === 'size' ? 'model' : 'language'}`);
   return true;
 }
 
-/** Gives the API call of an ACC-40 control, for the API hover. */
+/** Gives the API call of an M5040C control, for the API hover. */
 export function captionsApi(h: HTMLElement): ApiTarget | null {
   const k = h.dataset?.acc, c = captions.c;
   if (!k || !c) return null;
-  const module = 'ACC-40 ANC closed captioner', does = 'Speech to text on this machine (Whisper): each row an ANC record with the time it was said (DID 50 / SDID 02) and CEA-608 (61 / 01)';
+  const module = 'M5040C ANC closed captioner', does = 'Speech to text on this machine (Whisper): each row an ANC record with the time it was said (DID 50 / SDID 02) and CEA-608 (61 / 01)';
   const to = (control: string, value: string, range: string, body: unknown): ApiTarget => ({ module, does, control, value, range, method: 'POST', path: '/api/captions', body, read: `/api/captions → .${k}` } as ApiTarget);
   if (k === 'enable') return to('CAPTION', String(c.enable), 'true | false', { enable: !c.enable });
   if (k === 'send') return to('SEND', String(c.send), 'true | false', { send: !c.send });

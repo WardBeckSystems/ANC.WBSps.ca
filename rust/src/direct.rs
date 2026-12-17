@@ -5,10 +5,10 @@
 //! - A typed reply of a panel (panels.rs) with no `to`: whom the panel talks to now (GET /api/coms/talk); nobody: the
 //!   whole room.
 //!
-//! A panel shows a line that is for the room, for it, or of itself. The log of the whole intercom (the ADR-40) shows
+//! A panel shows a line that is for the room, for it, or of itself. The log of the whole intercom (the M5040R) shows
 //! them all.
 //!
-//! What was said is kept in memory only, as the ACC-40's captions are: chat.rs writes no spoken line to the log or to
+//! What was said is kept in memory only, as the M5040C's captions are: chat.rs writes no spoken line to the log or to
 //! the transcript.
 //!
 //! Why: the user asked for it (user, 2026-12-16: "when their mic is open and they talk to that person their intercom

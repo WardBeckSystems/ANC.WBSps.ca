@@ -1,6 +1,6 @@
 [package]
 name = "wbs-anc"
-description = "ANC: SMPTE ST 2110-40 ancillary data, the ADG-40 generator (ATC timecode, CEA-608 captions, user metadata) and the ADR-40 receiver"
+description = "ANC: SMPTE ST 2110-40 ancillary data, the M5040G generator (ATC timecode, CEA-608 captions, user metadata) and the M5040R receiver"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true

@@ -6,7 +6,7 @@
 //! - whisper.rs, decoder.rs: OpenAI's Whisper on candle. Each `Ear` is a model of its own: it shares nothing.
 //! - rows.rs: the rows of a caption (CEA-608).
 //!
-//! Why a library: the ACC-40 (wbs-captions) and the C303 (Captioner.WBSps.ca) are two plugins, and a plugin never
+//! Why a library: the M5040C (wbs-captions) and the C303 (Captioner.WBSps.ca) are two plugins, and a plugin never
 //! depends on another plugin (Tap host/tests/modular.rs).
 
 pub mod cut;

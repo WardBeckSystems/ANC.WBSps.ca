@@ -2,7 +2,7 @@
 //! What a captioner has to send: each row as a timed record (50 / 02), some times, and as CEA-608 pairs in CDPs
 //! (61 / 01), one pair each tick of 40 ms.
 //!
-//! Why a separate file: the ACC-40 and each C303 send their rows the same way.
+//! Why a separate file: the M5040C and each C303 send their rows the same way.
 
 use crate::st2110_40::{self as anc, AncPacket, Rate};
 use crate::{caption_burst, encode, Msg};

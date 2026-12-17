@@ -5,16 +5,16 @@
 //! generates a meta data payload over SMPTE ST 2110-40 payloads").
 //!
 //! This file holds the shared constants, the API, the devices list and the start. Other files:
-//! - gen.rs: the ADG-40 generator.
-//! - rx.rs: the ADR-40 receiver.
-//! - chat.rs: the ADC-40 ANC chat room (ANC.WBSps.ca#1).
+//! - gen.rs: the M5040G generator.
+//! - rx.rs: the M5040R receiver.
+//! - chat.rs: the M5040T ANC chat room (ANC.WBSps.ca#1).
 //! - panels.rs: the receivers of the turrets and the panels of the intercom (M7886, M7880) and their replies.
 //! - store.rs: the settings in anc.json.
 //! - st2110_40.rs: the RFC 8331 writer and reader, ATC and CDP.
 //! - art.rs: the moving ASCII art of the ART key.
 //! - plugin.rs: the plugin that connects the crate to the Tap host.
 //!
-//! ADG-40, the generator, sends one RTP packet for each TC100 frame, 100 packets a second. The packets use RFC 8331,
+//! M5040G, the generator, sends one RTP packet for each TC100 frame, 100 packets a second. The packets use RFC 8331,
 //! payload type 100 and a 90 kHz clock (900 ticks for each frame, the marker on each packet). The TAI clock sets the
 //! time. Each packet carries:
 //! - ATC timecode (ST 12-2, DID 0x60 / 0x60, line 9). This is always TC100 UTC, the TCG's own timecode (user,
@@ -33,11 +33,11 @@
 //! The generator sends to 239.40.<host octet 4>.1:5040 (127.0.0.1 in WBS_DRY_RUN). Discovery announces it over SAP
 //! (owner "anc").
 //!
-//! ADR-40, the receiver, joins an ST 2110-40 stream (an SDP that Discovery heard, or a group and port). It shows what
+//! M5040R, the receiver, joins an ST 2110-40 stream (an SDP that Discovery heard, or a group and port). It shows what
 //! comes: the packets each second, each DID / SDID with its count and line, the timecode, the captions and the
 //! metadata. It also counts the errors: RTP sequence gaps, parity and checksum errors, and truncated payloads.
 //!
-//! ADC-40, the chat room, is me and five talkers (other people). Each typed line goes out at once as an ANC packet
+//! M5040T, the chat room, is me and five talkers (other people). Each typed line goes out at once as an ANC packet
 //! (DID 0x50 / SDID 0x02) to 239.40.<host octet 4>.2:5040, ten times in about 1 s. Its UDW is a metadata record:
 //! SENDER, SEQ, TIME, NAME and TEXT fields (chat.rs encode / decode). Each seat is set by an ANC address or a pointer
 //! to an MXL flow, shows that person's lines and drops the repeats. Every line goes into the Tap's log and
@@ -49,7 +49,7 @@
 //!   | {chat: {enable, name, line, clear, mxl, seats: [{addr, src, sender, name, group, port} | null, …]}}
 //!   | {panels: {stn1…8|pnl1…8: {addr?, src?, sender?, line?, name?}}} (line: a reply to the group, under `name`)
 //! - GET  /api/anc/panels: {panels: {stn1: {text, from, kind, …}, …}, sources}; ?panel=stn4: that one with its history;
-//!   ?panel=all: {connected, of, subscriptions, lines}, the ADR-40's log of every turret and panel
+//!   ?panel=all: {connected, of, subscriptions, lines}, the M5040R's log of every turret and panel
 
 pub mod art;
 mod chat;
@@ -61,7 +61,7 @@ mod rx;
 mod store;
 
 pub use chat::chat_group;
-/// The wire format (crate wbs-anc-wire). Why: the ACC-40 (crate wbs-captions) writes the same packets.
+/// The wire format (crate wbs-anc-wire). Why: the M5040C (crate wbs-captions) writes the same packets.
 pub use wbs_anc_wire::{st2110_40, DEFAULT_PORT, FPS};
 use wbs_anc_wire::PT;
 pub use gen::{gen_sdp, tc100};

@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The ACC-40, the ANC closed captioner (MOIP → ANC of the XTM): audio in, closed captions out.
+//! The M5040C, the ANC closed captioner (MOIP → ANC of the XTM): audio in, closed captions out.
 //!
 //! The user asked for it (user, 2026-12-14: "voice to text recognition over time", "build a rust audio to closed
 //! captions", "I would like to use an open source voice to text library in rust", "these can be a bit delayed", "they
@@ -31,11 +31,13 @@
 mod api;
 #[cfg(test)]
 mod api_tests;
+/// The POST body and its check.
 pub mod body;
 mod hear;
 mod plugin;
 mod send;
 mod stt;
+/// The GET reply.
 pub mod types;
 pub use api::{devices, post, status};
 pub use plugin::plug;

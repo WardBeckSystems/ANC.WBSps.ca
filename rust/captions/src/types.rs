@@ -1,7 +1,7 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The typed GET /api/captions reply (XTM.WBSps.ca#22: one typed state schema for the faces and the crates).
 //!
-//! Why: the ACC-40 face and the loudness chart read this reply. These structs give its JSON Schema
+//! Why: the M5040C face and the loudness chart read this reply. These structs give its JSON Schema
 //! (`rust/schema/captions.schema.json`, written by the test `schema_is_current`), and the XTM makes the TypeScript types
 //! from that file (XTM tools/gen-types.mjs → web/api-types.ts).
 

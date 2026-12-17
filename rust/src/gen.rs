@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The ADG-40 generator: its state, its SDP and SAP announcement, its frame loop and its part of the API.
+//! The M5040G generator: its state, its SDP and SAP announcement, its frame loop and its part of the API.
 //!
 //! Why a separate file: the generator is one job, and the receiver (rx.rs) is another. Used by lib.rs (the API,
 //! the devices list and the start), store.rs (the settings) and rx.rs (the tests read a generator frame back).
@@ -46,7 +46,7 @@ pub(crate) struct Gen {
 
 /// Gives the generator's state (made on the first call).
 ///
-/// Why: the Tap has one ADG-40. All threads and the API find it here.
+/// Why: the Tap has one M5040G. All threads and the API find it here.
 pub(crate) fn gen() -> &'static Mutex<Gen> {
     static G: OnceLock<Mutex<Gen>> = OnceLock::new();
     G.get_or_init(|| {
@@ -103,7 +103,7 @@ pub fn gen_sdp() -> String {
     let sess = wbs_sdp::fnv(&format!("{}{}", g.group, g.port));
     let refclk = wbs_net::refclk(services::aoip().ptp_leader());
     format!(
-        "v=0\r\no=- {sess} 1 IN IP4 {host}\r\ns={name}\r\ni=Ward-Beck ADG-40 ANC generator: {TC_NAME} timecode (the TCG's), CEA-608 captions, the song as metadata (SMPTE ST 2110-40)\r\n\
+        "v=0\r\no=- {sess} 1 IN IP4 {host}\r\ns={name}\r\ni=Ward-Beck M5040G ANC generator: {TC_NAME} timecode (the TCG's), CEA-608 captions, the song as metadata (SMPTE ST 2110-40)\r\n\
          c=IN IP4 {grp}/32\r\nt=0 0\r\na=clock-domain:PTPv2 0\r\nm=video {port} RTP/AVP {PT}\r\nc=IN IP4 {grp}/32\r\n\
          a=source-filter: incl IN IP4 {grp} {host}\r\na=rtpmap:{PT} smpte291/90000\r\na=fmtp:{PT} {fmtp}\r\n\
          a=ts-refclk:{refclk}\r\na=mediaclk:direct=0\r\n",
@@ -121,7 +121,7 @@ pub fn announce() {
     let on = lock(gen()).enable && wbs_common::profile::refuse_transmit().is_none();
     let outs = if on {
         let name = lock(gen()).name.clone();
-        vec![json!({"id": "anc-adg40", "name": name, "from": "", "src": "ADG-40", "sdp": gen_sdp(),
+        vec![json!({"id": "anc-adg40", "name": name, "from": "", "src": "M5040G", "sdp": gen_sdp(),
                     "sap": true, "ravenna": false, "nmos": false})]
     } else {
         Vec::new()
@@ -264,7 +264,7 @@ pub(crate) fn gen_loop() {
     }
 }
 
-/// Gives the generator's part of GET /api/anc. Why: the face shows these fields on the ADG-40.
+/// Gives the generator's part of GET /api/anc. Why: the face shows these fields on the M5040G.
 pub(crate) fn gen_json() -> Value {
     let g = lock(gen());
     json!({
@@ -342,7 +342,7 @@ pub(crate) fn device() -> wbs_plugin::Device {
     let dest = if wbs_common::dry_run() { format!("127.0.0.1:{}", g.port) } else { format!("{}:{}", g.group, g.port) };
     wbs_plugin::Device {
         id: "adg-40".into(),
-        label: "ADG-40".into(),
+        label: "M5040G".into(),
         kind: "anc-generator".into(),
         on: g.enable,
         reads: vec![TC_NAME.into()],

@@ -24,7 +24,7 @@ fn open(old: Option<Out>, ch: usize, rate: u32) -> Option<Out> {
         close(Some(o));
     }
     let e = engine();
-    let f = Arc::new(MxlFlow::new(&e.shm_base_dir(), &e.domain_id(), AUDIO_FLOW, "ACC-40 AUDIO", rate, ch, rate as usize * RING_S, 256, "rack"));
+    let f = Arc::new(MxlFlow::new(&e.shm_base_dir(), &e.domain_id(), AUDIO_FLOW, "M5040C AUDIO", rate, ch, rate as usize * RING_S, 256, "rack"));
     wbs_mxl::register_flow(f.clone());
     Some(Out(f, ch, rate))
 }

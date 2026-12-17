@@ -15,7 +15,7 @@
 //! It keeps its last 50 chat lines (the history) and the people that it heard in the last five minutes (the group).
 //! The receivers on the same group and port share one socket.
 //!
-//! The ADR-40 of the intercom subscribes to all of them (log_json, ?panel=all): each line that a receiver takes or says
+//! The M5040R of the intercom subscribes to all of them (log_json, ?panel=all): each line that a receiver takes or says
 //! goes into one log too. It needs no setting and does not depend on the chat room being on, so it is always connected
 //! (user, 2026-12-16: "each panel to be subscribed to by the ADR-40 … so it can always be connected").
 //!
@@ -42,7 +42,7 @@ use crate::{direct, lock, rx, DEFAULT_PORT, PT};
 const EACH: usize = 8;
 /// The chat lines that each receiver keeps. Why: the overlay shows them as the history.
 const KEEP: usize = 50;
-/// The lines that the ADR-40's log keeps. Why: its window shows the last ones of all sixteen.
+/// The lines that the M5040R's log keeps. Why: its window shows the last ones of all sixteen.
 const KEEP_ALL: usize = 200;
 /// How long a chat line stays on the display, and a person in the group, in seconds. Why: an old "STAND BY" must not stay.
 const HOLD: f64 = 300.0;
@@ -148,7 +148,7 @@ fn panels() -> &'static Mutex<Vec<Panel>> {
     static P: OnceLock<Mutex<Vec<Panel>>> = OnceLock::new();
     P.get_or_init(|| Mutex::new((0..2 * EACH).map(|_| Panel::new(Seat::own())).collect()))
 }
-/// The log of the ADR-40: the lines of every receiver, each one time. It stays when a receiver gets a new address.
+/// The log of the M5040R: the lines of every receiver, each one time. It stays when a receiver gets a new address.
 /// Lock order: the receivers, then the log.
 static LOG: Mutex<VecDeque<Line>> = Mutex::new(VecDeque::new());
 
@@ -164,7 +164,7 @@ fn log_add(log: &mut VecDeque<Line>, l: &Line) {
 }
 
 /// Gives GET /api/anc/panels?panel=all: every line of the intercom, oldest first, and the state of each subscription.
-/// The room's own lines are in it too: a line from or for a line of the M451 comes to no panel. Why: the ADR-40.
+/// The room's own lines are in it too: a line from or for a line of the M451 comes to no panel. Why: the M5040R.
 fn log_json() -> Value {
     let (room_on, room_lines) = chat::heard_lines();
     let subs: Vec<Value> = lock(panels()).iter().enumerate().map(|(i, p)| {
@@ -316,7 +316,7 @@ fn take(list: &mut [Panel], to: (Ipv4Addr, u16), b: &[u8], from: &str, now: f64)
     }
 }
 
-/// Reads the new grains of each receiver on an MXL flow. The reads are outside the lock. Why: the ACC-40's captions
+/// Reads the new grains of each receiver on an MXL flow. The reads are outside the lock. Why: the M5040C's captions
 /// and the rooms on this machine are MXL flows too.
 fn read_mxl() {
     let want: Vec<(usize, String, u64)> = lock(panels()).iter().enumerate().filter_map(|(i, p)| p.seat.mxl_id().map(|f| (i, f.to_string(), p.seat.mxl_last))).collect();

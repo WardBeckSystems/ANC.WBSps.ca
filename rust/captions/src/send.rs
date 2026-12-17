@@ -1,7 +1,7 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The ANC transmitter: each caption row as ancillary data, and its reception.
 //!
-//! - A timed record (DID 50 / SDID 02, the ADC-40's format): SENDER, SEQ, TIME (UTC ms: when the row was said), NAME
+//! - A timed record (DID 50 / SDID 02, the M5040T's format): SENDER, SEQ, TIME (UTC ms: when the row was said), NAME
 //!   "CAPTIONS", TEXT. It goes five times (wbs_anc_wire::queue), so that a lost packet does not lose the row.
 //! - The CEA-608 pairs of the row in a CDP (DID 61 / SDID 01), one pair each 40 ms (25 a second).
 //! - Both go to an MXL data flow on this machine (it needs libmxl), and while SEND is on to 239.40.<octet 4>.3:5040.
@@ -28,7 +28,7 @@ pub(crate) const NAME: &str = "CAPTIONS";
 /// What waits to go out.
 static QUEUE: Mutex<Queue> = Mutex::new(Queue::new());
 
-/// Gives 239.40.<host octet 4>.3: beside the ADG-40's .1 and the ADC-40's .2.
+/// Gives 239.40.<host octet 4>.3: beside the M5040G's .1 and the M5040T's .2.
 pub(crate) fn group() -> Ipv4Addr {
     Ipv4Addr::new(239, 40, wbs_net::host_v4().octets()[3], 3)
 }
@@ -92,7 +92,7 @@ pub(crate) fn run() {
         if !pkts.is_empty() {
             let grain = grain_of(&pkts);
             if services::mxl_sdk().sdk_loaded() {
-                let res = services::mxl_sdk().data_write(&key, "ACC-40 CAPTIONS", &grain);
+                let res = services::mxl_sdk().data_write(&key, "M5040C CAPTIONS", &grain);
                 let mut g = lock(st());
                 match res {
                     Ok(id) => {
@@ -141,7 +141,7 @@ fn sdp() -> String {
     let sess = wbs_sdp::fnv(&format!("captions{grp}{DEFAULT_PORT}"));
     let refclk = wbs_net::refclk(services::aoip().ptp_leader());
     format!(
-        "v=0\r\no=- {sess} 1 IN IP4 {host}\r\ns={name}\r\ni=Ward-Beck ACC-40 closed captions: speech to text as timed ST 2110-40 ancillary data and CEA-608\r\n\
+        "v=0\r\no=- {sess} 1 IN IP4 {host}\r\ns={name}\r\ni=Ward-Beck M5040C closed captions: speech to text as timed ST 2110-40 ancillary data and CEA-608\r\n\
          c=IN IP4 {grp}/32\r\nt=0 0\r\na=clock-domain:PTPv2 0\r\nm=video {DEFAULT_PORT} RTP/AVP {PT}\r\nc=IN IP4 {grp}/32\r\n\
          a=source-filter: incl IN IP4 {grp} {host}\r\na=rtpmap:{PT} smpte291/90000\r\na=fmtp:{PT} DID_SDID={{0x61,0x01}};DID_SDID={{0x50,0x02}};exactframerate={FPS}\r\n\
          a=ts-refclk:{refclk}\r\na=mediaclk:direct=0\r\n",
@@ -157,7 +157,7 @@ fn title() -> String {
 pub(crate) fn announce() {
     let on = { let g = lock(st()); g.enable && g.send } && wbs_common::profile::refuse_transmit().is_none();
     let outs = if on {
-        vec![json!({"id": "anc-acc40", "name": title(), "from": "", "src": "ACC-40", "sdp": sdp(), "sap": true, "ravenna": false, "nmos": false})]
+        vec![json!({"id": "anc-acc40", "name": title(), "from": "", "src": "M5040C", "sdp": sdp(), "sap": true, "ravenna": false, "nmos": false})]
     } else {
         Vec::new()
     };

@@ -1,10 +1,10 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Plugs the ACC-40 into the Tap: /api/captions, the device, the parameters and the signal path of its audio.
+//! Plugs the M5040C into the Tap: /api/captions, the device, the parameters and the signal path of its audio.
 
 use wbs_plugin::reply::loads_obj;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
-/// The ACC-40 plugin. Why: the Tap host routes /api/captions to it.
+/// The M5040C plugin. Why: the Tap host routes /api/captions to it.
 struct CaptionsPlugin;
 
 impl Plugin for CaptionsPlugin {
@@ -25,7 +25,7 @@ impl Plugin for CaptionsPlugin {
     }
 }
 
-/// Plugs the ACC-40 into the host, and starts it 3 s later, when the MXL engine is up.
+/// Plugs the M5040C into the host, and starts it 3 s later, when the MXL engine is up.
 pub fn plug() {
     wbs_plugin::register(&CaptionsPlugin);
     wbs_plugin::path::provide(hop);
@@ -45,7 +45,7 @@ fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
         return None;
     }
     let st = crate::status();
-    let h = Hop::new().flow(st["src"].as_str().unwrap_or("")).step("ACC-40: the input, as it came in".to_string());
+    let h = Hop::new().flow(st["src"].as_str().unwrap_or("")).step("M5040C: the input, as it came in".to_string());
     Some(if st["enable"].as_bool().unwrap_or(false) { h } else { h.idle() })
 }
 
@@ -55,8 +55,8 @@ pub fn params() -> Vec<wbs_plugin::params::Param> {
     const M: &str = "captions";
     const A: &str = "/api/captions";
     vec![
-        Param::boolean(M, "captions/enable", "ACC-40 · CAPTION").read(A, "/enable").write(A, r#"{"enable": $v}"#),
-        Param::boolean(M, "captions/send", "ACC-40 · SEND").read(A, "/send").write(A, r#"{"send": $v}"#).on_air(),
-        Param::text(M, "captions/src", "ACC-40 · INPUT").read(A, "/src").write(A, r#"{"src": $v}"#),
+        Param::boolean(M, "captions/enable", "M5040C · CAPTION").read(A, "/enable").write(A, r#"{"enable": $v}"#),
+        Param::boolean(M, "captions/send", "M5040C · SEND").read(A, "/send").write(A, r#"{"send": $v}"#).on_air(),
+        Param::text(M, "captions/src", "M5040C · INPUT").read(A, "/src").write(A, r#"{"src": $v}"#),
     ]
 }

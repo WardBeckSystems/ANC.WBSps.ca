@@ -8,14 +8,17 @@ ST 291-1 ANC packets).
 - The user asked for them (user, 2026-12-11: "an AnC data receiver module … and an anc data generator that generates
   a meta data payload over SMPTE ST 2110-40 payloads").
 
+Until 2026|59 their numbers were ADG-40 (now M5040G), ADR-40 (M5040R), ADC-40 (M5040T) and ACC-40 (M5040C). The stored ids
+(`adg-40`, `adr-40`, `adc-40`, `acc40`) did not change. 5040 is the network port that they use.
+
 | Module | What it does |
 |---|---|
-| **ADG-40** ANC generator | Sends one RTP packet for each frame (PT 100, 90 kHz, TAI clock) to `239.40.<host octet 4>.1:5040`. Discovery announces it over SAP. Each packet carries ATC timecode, CEA-608 captions in a CEA-708 CDP, and the metadata text. The Tap refuses SEND while the install profile allows no transmitter. |
-| **ADC-40** ANC chat room | Me and five talkers, other people (issue #1). Each line is typed; ENTER sends it at once as one ANC packet (DID 50 / SDID 02) of metadata fields (sender, sequence, time, name, text) to `239.40.<host octet 4>.2:5040`, ten times in about 1 s. Each seat is set by an ANC address or a pointer to a flow, shows that person's lines and drops the repeats. Every line goes into the Tap's log and into `anc-chat.jsonl` beside it. Discovery announces the room over SAP. The Tap refuses CHAT and a line while the install profile allows no transmitter. Each talker's lines are also written as an MXL data flow (see MXL below), and a seat can listen to an MXL data flow on this machine. |
-| **ADR-40** ANC receiver | Joins an ST 2110-40 stream: a stream that Discovery heard, this Tap's own ADG-40, or a group and port. It shows the timecode, the captions, the metadata, and each DID/SDID with its line and count. It counts the errors: RTP sequence gaps, 10-bit parity, checksums, bad CDPs and short payloads. |
-| **ACC-40** ANC closed captioner | Speech to text: it listens to an MXL flow (new: the main bus) and writes what is said as closed captions, 1 to 6 s late. Each row (max. 32 characters) is ANC with the time that it was said. The XTM's loudness chart fades the rows in over its trace. See [Closed captions](#closed-captions). |
+| **M5040G** ANC generator | Sends one RTP packet for each frame (PT 100, 90 kHz, TAI clock) to `239.40.<host octet 4>.1:5040`. Discovery announces it over SAP. Each packet carries ATC timecode, CEA-608 captions in a CEA-708 CDP, and the metadata text. The Tap refuses SEND while the install profile allows no transmitter. |
+| **M5040T** ANC chat room | Me and five talkers, other people (issue #1). Each line is typed; ENTER sends it at once as one ANC packet (DID 50 / SDID 02) of metadata fields (sender, sequence, time, name, text) to `239.40.<host octet 4>.2:5040`, ten times in about 1 s. Each seat is set by an ANC address or a pointer to a flow, shows that person's lines and drops the repeats. Every line goes into the Tap's log and into `anc-chat.jsonl` beside it. Discovery announces the room over SAP. The Tap refuses CHAT and a line while the install profile allows no transmitter. Each talker's lines are also written as an MXL data flow (see MXL below), and a seat can listen to an MXL data flow on this machine. |
+| **M5040R** ANC receiver | Joins an ST 2110-40 stream: a stream that Discovery heard, this Tap's own M5040G, or a group and port. It shows the timecode, the captions, the metadata, and each DID/SDID with its line and count. It counts the errors: RTP sequence gaps, 10-bit parity, checksums, bad CDPs and short payloads. |
+| **M5040C** ANC closed captioner | Speech to text: it listens to an MXL flow (new: the main bus) and writes what is said as closed captions, 1 to 6 s late. Each row (max. 32 characters) is ANC with the time that it was said. The XTM's loudness chart fades the rows in over its trace. See [Closed captions](#closed-captions). |
 
-What the ADG-40 sends:
+What the M5040G sends:
 
 | Data | DID / SDID | Line | Contents |
 |---|---|---|---|
@@ -65,9 +68,9 @@ INPUT (MXL flow) -> 16 kHz mono -> phrases -> Whisper -> rows of 32 characters -
 - **Speed:** BASE needs about 1 s for a phrase and SMALL about 3 s on a busy 6-core PC; TINY is the fastest and hears
   worst. The decoder has a memory (`decoder.rs`), so each word costs one step. When it falls behind, it takes the phrases
   that wait (up to 18 s) in one look.
-- **Each row is ANC twice:** a timed record (DID 50 / SDID 02, the ADC-40's fields, NAME `CAPTIONS`, TIME = when it was
+- **Each row is ANC twice:** a timed record (DID 50 / SDID 02, the M5040T's fields, NAME `CAPTIONS`, TIME = when it was
   said, sent five times) and CEA-608 pairs in a CDP (DID 61 / SDID 01, 25 a second).
-- **Where it goes:** the MXL data flow `ACC-40 CAPTIONS` (when libmxl is installed), and while SEND is on also
+- **Where it goes:** the MXL data flow `M5040C CAPTIONS` (when libmxl is installed), and while SEND is on also
   `239.40.<host octet 4>.3:5040`, announced over SAP. The Tap refuses SEND while the install profile allows no
   transmitter.
 - **Reception:** the Tap reads the MXL flow back. A row is `heard` (green) when its record came in, and only then does
@@ -80,7 +83,7 @@ GET  /api/captions   {enable, send, src, state, size, lang, rows: [{seq, at, end
 POST /api/captions   {"enable": true, "send": false, "src": "<MXL flow>", "size": "tiny|base|small", "lang": "en", "clear": true}
 ```
 
-| ACC-40 control | What it does |
+| M5040C control | What it does |
 |---|---|
 | INPUT | The MXL flow that it listens to. The lamp is green while there is sound. |
 | WHISPER | OFF, DOWNLOAD %, LOADING, LISTENING, WRITING, or the fault. The tooltip gives the delay. |
@@ -89,9 +92,14 @@ POST /api/captions   {"enable": true, "send": false, "src": "<MXL flow>", "size"
 | SEND | The captions to the network too. |
 | CAPTIONS | The rows, newest at the foot, with the time that each was said (UTC). CLEAR takes them away. |
 
+## How to use
+
+In the XTM, open MOIP → ANC. To see data go round with no other equipment, push SEND on the M5040G, then pick M5040G
+(THIS TAP) at SOURCE on the M5040R. SEND and CHAT go out on the network.
+
 ## Controls
 
-ADG-40 (the generator):
+M5040G (the generator):
 
 | Control | What it does |
 |---|---|
@@ -102,17 +110,17 @@ ADG-40 (the generator):
 | CAPTION | The caption (max. 32 characters). Click it to type into a box (user, 2026-12-12: "in the caption and meta data I would like to be able to type into a box"). ENTER or a click elsewhere keeps the text. Escape keeps the old text. |
 | METADATA | The metadata (max. 255 characters). Click it to type. An empty METADATA sends the song that plays. |
 
-ADR-40 (the receiver):
+M5040R (the receiver):
 
 | Control | What it does |
 |---|---|
-| SOURCE | The stream that it takes. Click it to see the list: ADG-40 (THIS TAP) and each ST 2110-40 stream that Discovery heard. A pick turns RECEIVE on. |
+| SOURCE | The stream that it takes. Click it to see the list: M5040G (THIS TAP) and each ST 2110-40 stream that Discovery heard. A pick turns RECEIVE on. |
 | RECEIVE | Joins the stream and lets it go. The lamp is green while packets come and red on errors. |
 | TIMECODE, CAPTION, METADATA | What came. |
 | DID SDID | Each DID / SDID that came, with its name. Its lamp is lit while it comes. |
 | ERRORS (SEQ, PAR, SUM) | Sequence gaps, parity errors, and checksum errors with bad CDPs and short payloads. Click to set the counts to zero. |
 
-ADC-40 (the chat room):
+M5040T (the chat room):
 
 | Control | What it does |
 |---|---|
@@ -170,7 +178,7 @@ A grain is the frame's RFC 8331 payload from its Length field on (the SDK stores
 sequence number), with only the 50 / 02 chat packets. My flow gets each frame that I send (each line ten times, and the
 presence each second); a seat's flow gets each frame heard on that seat. The flow ids are fixed, made from the host
 address and the seat (`adc40:<host>:me`, `adc40:<host>:seat-2` … `seat-6`), so their readers find them again after a
-restart. The labels are `ADC-40 <MY NAME>` and `ADC-40 SEAT <n> <talker>`.
+restart. The labels are `M5040T <MY NAME>` and `M5040T SEAT <n> <talker>`.
 
 A seat on an MXL data flow (`mxl:<flow id>`) reads the flow's new grains each 100 ms, from its head on, and drops the
 repeats by the sequence as a network seat does. Its lines are logged the same way; it is not written to a flow again.
@@ -186,26 +194,37 @@ The packets were written from RFC 8331, ST 12-2 and CEA-708 only. The
 [NEOAdvancedTechnology ST 2110-40 Wireshark dissector](https://github.com/NEOAdvancedTechnology/smpte2110-40-dissector)
 (GPL) reads them. None of its code is in this repo.
 
+## Reuse it
+
+- **The wire format:** the crate `wbs-anc-wire` (`rust/wire`) writes and reads ST 2110-40 packets, timecode, caption pairs
+  and text lines. See `rust/examples/use_it.rs`.
+- **Speech to text:** the crate `wbs-speech` (`rust/speech`) cuts audio into phrases, runs Whisper and gives timed caption
+  rows. The M5040C and the C303 are built on it.
+- **In the Tap:** `wbs_anc::plug()` adds the generator, the receiver and the chat room, and `wbs_captions::plug()` adds the
+  captioner. The crates take their versions from the Tap's workspace.
+- **As a face:** `AncView` in `web/index.ts` draws the four modules into an element.
+- It is not a plugin for an audio program, and not an insert.
+
 ## Files
 
 | File | Job |
 |---|---|
 | `rust/src/lib.rs` | The shared constants, `GET`/`POST /api/anc`, the devices list and the start |
-| `rust/src/gen.rs` | The ADG-40 generator: its state, SDP, SAP announcement and frame loop |
-| `rust/src/rx.rs` | The ADR-40 receiver: its state, the join and the read of each packet |
-| `rust/src/chat.rs` | The ADC-40 chat room: the line's UDW, the seats, the repeats, the log, the transcript and the MXL data flows |
+| `rust/src/gen.rs` | The M5040G generator: its state, SDP, SAP announcement and frame loop |
+| `rust/src/rx.rs` | The M5040R receiver: its state, the join and the read of each packet |
+| `rust/src/chat.rs` | The M5040T chat room: the line's UDW, the seats, the repeats, the log, the transcript and the MXL data flows |
 | `rust/src/store.rs` | The settings in `anc.json` |
 | `rust/wire/` | The wire format, a library that both crates use: the timed record, the CEA-608 pairs, the MXL grain |
-| `rust/captions/` | The ACC-40: `hear.rs` (audio), `stt.rs` (its loop), `send.rs` (ANC out and back). It writes down one flow; the intercom has the C303s ([Captioner](https://github.com/WardBeckSystems/Captioner.WBSps.ca)) |
-| `rust/speech/` | Speech to text as a library, for the ACC-40 and each C303: `cut.rs` (phrases), `whisper.rs`, `decoder.rs` (its words, one at a time), `model.rs` (the download), `rows.rs` (caption rows) |
+| `rust/captions/` | The M5040C: `hear.rs` (audio), `stt.rs` (its loop), `send.rs` (ANC out and back). It writes down one flow; the intercom has the C303s ([Captioner](https://github.com/WardBeckSystems/Captioner.WBSps.ca)) |
+| `rust/speech/` | Speech to text as a library, for the M5040C and each C303: `cut.rs` (phrases), `whisper.rs`, `decoder.rs` (its words, one at a time), `model.rs` (the download), `rows.rs` (caption rows) |
 | `rust/wire/` `queue.rs` | What a captioner has to send: timed records and CEA-608, 25 times a second |
 | `rust/wire/src/st2110_40.rs` | The RFC 8331 writer and reader (10-bit words, parity, checksum, RTP), ATC and CDP |
 | `rust/src/art.rs` | The moving ASCII art of the ART key |
 | `rust/src/plugin.rs` | The plugin for the Tap host: the route, the devices and the parameters |
 | `rust/build.rs` | Writes the plugin's endpoint catalogue |
-| `web/index.ts` | The face: the ADG-40, ADR-40 and ADC-40 modules and their clicks |
+| `web/index.ts` | The face: the M5040G, M5040R and M5040T modules and their clicks |
 | `web/anc.ts` | The face's state: the poll of `GET /api/anc` and the `POST`s |
-| `web/captions-face.ts`, `web/captions.ts` | The ACC-40 module, and its state (the loudness chart reads it too) |
+| `web/captions-face.ts`, `web/captions.ts` | The M5040C module, and its state (the loudness chart reads it too) |
 | `web/anc.css` | The face's styles |
 | `test/module-test.json` | The checks for `tools/module-test.mjs` (see [TEST.md](TEST.md)) |
 

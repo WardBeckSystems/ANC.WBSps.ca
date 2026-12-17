@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The ADR-40 receiver: its state, the join of a stream, the read of each packet and its part of the API.
+//! The M5040R receiver: its state, the join of a stream, the read of each packet and its part of the API.
 //!
 //! Why a separate file: the receiver is one job, and the generator (gen.rs) is another. Used by lib.rs (the API,
 //! the devices list and the start) and store.rs (the settings).
@@ -82,7 +82,7 @@ impl Rx {
 
 /// Gives the receiver's state (made on the first call).
 ///
-/// Why: the Tap has one ADR-40. All threads and the API find it here.
+/// Why: the Tap has one M5040R. All threads and the API find it here.
 pub(crate) fn rx() -> &'static Mutex<Rx> {
     static R: OnceLock<Mutex<Rx>> = OnceLock::new();
     R.get_or_init(|| Mutex::new(Rx { group: default_group().to_string(), port: DEFAULT_PORT, fps: FPS, ..Default::default() }))
@@ -269,7 +269,7 @@ fn take(b: &[u8], from: &str, now: f64) {
 }
 
 /// Reads one datagram into a receiver `r` (see take). Why: each turret and panel display (panels.rs) is a receiver of
-/// its own, and reads a datagram as the ADR-40 does.
+/// its own, and reads a datagram as the M5040R does.
 pub(crate) fn read(r: &mut Rx, b: &[u8], from: &str, now: f64) {
     r.packets += 1;
     r.last_at = now;
@@ -375,7 +375,7 @@ fn caption_byte_pair(r: &mut Rx, a: u8, b: u8) {
     }
 }
 
-/// Gives the receiver's part of GET /api/anc. Why: the face shows these fields on the ADR-40.
+/// Gives the receiver's part of GET /api/anc. Why: the face shows these fields on the M5040R.
 pub(crate) fn rx_json() -> Value {
     let r = lock(rx());
     let now = wbs_common::now_f64();
@@ -403,7 +403,7 @@ pub(crate) fn device() -> wbs_plugin::Device {
     let gp = format!("{}:{}", r.group, r.port);
     wbs_plugin::Device {
         id: "adr-40".into(),
-        label: "ADR-40".into(),
+        label: "M5040R".into(),
         kind: "anc-receiver".into(),
         on: r.enable,
         reads: if !r.enable { Vec::new() } else if r.src.is_empty() { vec![gp.clone()] } else { vec![r.src.clone()] },

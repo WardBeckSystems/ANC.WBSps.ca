@@ -2,15 +2,18 @@
 //! The ANC wire format (crate wbs-anc-wire): what the ANC rack's two crates put on the wire and read from it.
 //!
 //! - st2110_40.rs: the RFC 8331 writer and reader, ATC timecode and the CDP.
-//! - The timed record (DID 50 / SDID 02): SENDER, SEQ, TIME, NAME, TEXT; TO and SPOKEN (dest.rs). The ADC-40 sends chat lines with it, the
-//!   ACC-40 sends caption rows with it.
+//! - The timed record (DID 50 / SDID 02): SENDER, SEQ, TIME, NAME, TEXT; TO and SPOKEN (dest.rs). The M5040T sends chat lines with it, the
+//!   M5040C sends caption rows with it.
 //! - The CEA-608 pairs of a caption row, the MXL grain and the socket.
 //!
-//! Why a library: wbs-anc (ADG-40, ADR-40, ADC-40) and wbs-captions (ACC-40) are two plugins, and a plugin never
+//! Why a library: wbs-anc (M5040G, M5040R, M5040T) and wbs-captions (M5040C) are two plugins, and a plugin never
 //! depends on another plugin (Tap host/tests/modular.rs).
 
+/// Whom a line is for, and if it was spoken.
 pub mod dest;
+/// What a captioner has to send, 25 times a second.
 pub mod queue;
+/// The RFC 8331 writer and reader, ATC timecode and the CDP.
 pub mod st2110_40;
 
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
@@ -33,13 +36,19 @@ pub const MAX_UDW: usize = 255;
 pub const FORMAT: u8 = 1;
 /// The tags of a chat line's fields (see the table at the top). Why: encode and decode share them.
 pub mod tag {
+    /// The talker's id, 32 bits.
     pub const SENDER: u8 = 1;
+    /// The number of the line, 32 bits.
     pub const SEQ: u8 = 2;
+    /// When it was said, UTC milliseconds, 64 bits.
     pub const TIME: u8 = 3;
+    /// The talker's name, UTF-8.
     pub const NAME: u8 = 4;
+    /// The line, UTF-8.
     pub const TEXT: u8 = 5;
     /// Whom the line is for, and if it was spoken (dest.rs).
     pub const TO: u8 = 6;
+    /// The line was spoken, not typed (dest.rs).
     pub const SPOKEN: u8 = 7;
 }
 /// The bytes of a record before its name and text: the format byte, SENDER, SEQ, TIME, and the tag and length of

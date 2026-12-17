@@ -1,6 +1,6 @@
 {
   "views": [
-    {"view": "anc", "minModules": 4, "models": ["ADG-40", "ADR-40", "ADC-40", "ACC-40"], "selectors": {".anc-gen": 1, ".anc-rx": 1, ".anc-chat": 1, ".anc-acc": 1, ".anc-seat": 6, "[data-anc-chat=\"mxl\"]": 1, ".anc-chat .dm-step": 1, ".anc-picked": 1}}
+    {"view": "anc", "minModules": 4, "models": ["M5040G", "M5040R", "M5040T", "M5040C"], "selectors": {".anc-gen": 1, ".anc-rx": 1, ".anc-chat": 1, ".anc-acc": 1, ".anc-seat": 6, "[data-anc-chat=\"mxl\"]": 1, ".anc-chat .dm-step": 1, ".anc-picked": 1}}
   ],
   "rust": {"crates": ["wbs-anc", "wbs-anc-wire", "wbs-speech", "wbs-captions"]},
   "api": [

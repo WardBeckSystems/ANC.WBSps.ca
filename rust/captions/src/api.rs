@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The API of the ACC-40: GET and POST /api/captions, and the device (GET /api/plugins).
+//! The API of the M5040C: GET and POST /api/captions, and the device (GET /api/plugins).
 //!
 //! Why a separate file: the API reads and changes the state, but touches no audio. Used by: lib.rs, plugin.rs.
 
@@ -57,12 +57,12 @@ pub(crate) fn reply(g: &Caps, mxl: bool) -> types::Captions {
     }
 }
 
-/// Gives the ACC-40 as a device: one input, the audio sent on and the captions.
+/// Gives the M5040C as a device: one input, the audio sent on and the captions.
 pub fn devices() -> Vec<wbs_plugin::Device> {
     let g = lock(st());
     vec![wbs_plugin::Device {
         id: "acc40".into(),
-        label: "ACC-40".into(),
+        label: "M5040C".into(),
         kind: "captions".into(),
         on: g.enable,
         writes: std::iter::once(AUDIO_FLOW.to_string()).chain((!g.anc_flow.is_empty()).then(|| g.anc_flow.clone())).collect(),

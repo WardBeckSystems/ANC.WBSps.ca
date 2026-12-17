@@ -1,9 +1,9 @@
 /*! Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). */
 /**
- * The state of the ACC-40 closed captioner: the poll of GET /api/captions and the POSTs. The Ward-Beck Audio Tap runs
+ * The state of the M5040C closed captioner: the poll of GET /api/captions and the POSTs. The Ward-Beck Audio Tap runs
  * it (rust/captions in this repo): speech to text, each row a timed ANC record.
  *
- * Why a separate file: two parts of the XTM read it, the ACC-40 face (captions-face.ts) and the overlay of the
+ * Why a separate file: two parts of the XTM read it, the M5040C face (captions-face.ts) and the overlay of the
  * loudness chart (Loudness.WBSps.ca/web/dbfs/caption-marks.ts). One poll serves both, and only while one of them shows:
  * twice a second while the captioner is on, each 4 s while it is off.
  */

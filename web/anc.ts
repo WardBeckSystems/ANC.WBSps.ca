@@ -1,9 +1,9 @@
 /*! Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). */
 /**
- * The state of the ANC face: the poll of GET /api/anc and the POSTs. The Ward-Beck Audio Tap runs the ADG-40 generator
- * and the ADR-40 receiver of SMPTE ST 2110-40 ancillary data (this repo's rust/, /api/anc).
+ * The state of the ANC face: the poll of GET /api/anc and the POSTs. The Ward-Beck Audio Tap runs the M5040G generator
+ * and the M5040R receiver of SMPTE ST 2110-40 ancillary data (this repo's rust/, /api/anc).
  *
- * The Tap also runs the ADC-40 ANC chat room (me and five talkers, each line an ST 2110-40 ANC packet, 50 / 02, and
+ * The Tap also runs the M5040T ANC chat room (me and five talkers, each line an ST 2110-40 ANC packet, 50 / 02, and
  * each talker's lines also written as an MXL data flow).
  *
  * Why a separate file: the state and the network are one job, apart from the HTML of the face. Used by index.ts.
@@ -16,7 +16,7 @@ import { tapBase } from '../../src/core/tap-base';
 /** The address of the local Tap. Why: the Tap serves /api/anc on this port. */
 const DAEMON = tapBase();
 
-/** The generator's part of GET /api/anc. Why: the face draws the ADG-40 from it. */
+/** The generator's part of GET /api/anc. Why: the face draws the M5040G from it. */
 export interface AncGen {
   enable: boolean; name: string; caption: string; song: string; text: string; art: boolean; meters: boolean; art_names: string; cap_now: string; meta_now: string;
   rate: string; tc: boolean; cc: boolean; meta: boolean;
@@ -24,7 +24,7 @@ export interface AncGen {
 }
 /** One DID / SDID that the receiver heard. Why: the face lists each one. */
 export interface AncDid { did: string; sdid: string; name: string; count: number; line: number; age_s: number }
-/** The receiver's part of GET /api/anc. Why: the face draws the ADR-40 from it. */
+/** The receiver's part of GET /api/anc. Why: the face draws the M5040R from it. */
 export interface AncRx {
   enable: boolean; src: string; src_name: string; group: string; port: number; fps: number; packets: number; anc: number; pps: number;
   seq_gaps: number; parity_errors: number; checksum_errors: number; truncated: number; not_anc: number; cdp_bad: number;
@@ -49,7 +49,7 @@ export interface ChatSeat {
  * Why: the face's transcript lists them, oldest first.
  */
 export interface ChatLine { at: number; tc: string; heard: number; seat: number; sender: string; name: string; text: string; seq: number }
-/** The chat room's part of GET /api/anc. Why: the face draws the ADC-40 from it. */
+/** The chat room's part of GET /api/anc. Why: the face draws the M5040T from it. */
 export interface AncChat {
   enable: boolean; name: string; line: string; group: string; port: number; dest: string; sent: number; error: string;
   /** My ANC address ('<group>:5040/<sender>', what the other people type into a seat) and my sender id. */

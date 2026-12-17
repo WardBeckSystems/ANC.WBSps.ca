@@ -1,7 +1,7 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The rows of a caption: a text cut between words into CEA-608 rows, each with the time when it was said.
 //!
-//! Why a separate file: each captioner cuts its text the same way. Used by: the ACC-40, the C303.
+//! Why a separate file: each captioner cuts its text the same way. Used by: the M5040C, the C303.
 
 /// The longest row: a CEA-608 row.
 pub const ROW: usize = 32;

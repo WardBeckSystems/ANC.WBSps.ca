@@ -1,0 +1,77 @@
+{
+  "modules": [
+    {
+      "model": "M5040G",
+      "name": "ANC Generator",
+      "does": "TIMECODE, CAPTIONS AND METADATA TO THE NETWORK",
+      "view": "anc",
+      "archive": null,
+      "from": null,
+      "core": { "repo": "WardBeckSystems/ANC.WBSps.ca", "path": "rust/src", "crate": "wbs-anc" },
+      "engine": { "plugin": "anc", "device": "adg-40" },
+      "io": { "in": "data", "out": "data" },
+      "guide": [
+        "PICK CAPTION to type your words.",
+        "PICK METADATA to type your own text.",
+        "PUSH SEND to start.",
+        "WATCH the lamp beside SEND turn green.",
+        "WATCH TC100 UTC run in green."
+      ]
+    },
+    {
+      "model": "M5040R",
+      "name": "ANC Receiver",
+      "does": "READS TIMECODE, CAPTIONS AND METADATA",
+      "view": "anc",
+      "archive": null,
+      "from": null,
+      "core": { "repo": "WardBeckSystems/ANC.WBSps.ca", "path": "rust/src", "crate": "wbs-anc" },
+      "engine": { "plugin": "anc", "device": "adr-40" },
+      "io": { "in": "data", "out": "none" },
+      "guide": [
+        "PICK the stream at SOURCE.",
+        "WATCH RECEIVE light. Its lamp turns green.",
+        "WATCH TIMECODE run in green.",
+        "WATCH CAPTION and METADATA for the text.",
+        "WATCH ERRORS. Dark lamps mean no errors."
+      ]
+    },
+    {
+      "model": "M5040T",
+      "name": "ANC Chat",
+      "does": "CHAT LINES AS ANCILLARY DATA",
+      "view": "anc",
+      "archive": null,
+      "from": null,
+      "core": { "repo": "WardBeckSystems/ANC.WBSps.ca", "path": "rust/src", "crate": "wbs-anc" },
+      "engine": { "plugin": "anc", "device": "adc-40" },
+      "io": { "in": "data", "out": "data" },
+      "guide": [
+        "PUSH CHAT to join the room.",
+        "PICK an empty row in ROOM.",
+        "PICK a person's stream in the list.",
+        "PICK your line, the top one, to type.",
+        "PUSH the Enter key to send it.",
+        "WATCH TRANSCRIPT show your words."
+      ]
+    },
+    {
+      "model": "M5040C",
+      "name": "ANC Closed Captioner",
+      "does": "SPEECH TO TEXT, SENT AS CAPTIONS",
+      "view": "anc",
+      "archive": null,
+      "from": null,
+      "core": { "repo": "WardBeckSystems/ANC.WBSps.ca", "path": "rust/speech/src", "crate": "wbs-speech" },
+      "engine": { "plugin": "captions", "device": "acc40" },
+      "io": { "in": "audio", "out": "data" },
+      "guide": [
+        "PICK the sound at INPUT.",
+        "PICK the spoken language at LANGUAGE.",
+        "PUSH CAPTION to start.",
+        "WATCH WHISPER. The first time, it downloads.",
+        "WATCH CAPTIONS UTC fill with the words."
+      ]
+    }
+  ]
+}

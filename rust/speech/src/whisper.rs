@@ -4,7 +4,7 @@
 //! - It thinks in a pool of its own (`pool`), at a low priority. Why: the audio of the Tap goes first.
 //! - What Whisper makes out of noise is dropped: a text that it is not sure of, or one that repeats itself.
 //!
-//! Used by: the ACC-40 (rust/captions) and each C303 (Captioner.WBSps.ca), each with a model of its own.
+//! Used by: the M5040C (rust/captions) and each C303 (Captioner.WBSps.ca), each with a model of its own.
 
 use crate::cut::RATE;
 use crate::decoder::Decoder;
@@ -17,7 +17,7 @@ use tokenizers::Tokenizer;
 const MEL: &[u8] = include_bytes!("../assets/mel80.bytes");
 /// The least audio that Whisper looks at, seconds. Why: with less it repeats short phrases.
 const LEAST_S: f64 = 10.0;
-/// The threads that the ACC-40's recognizer may have.
+/// The threads that the M5040C's recognizer may have.
 pub const THREADS: usize = 4;
 
 /// The phrases that wait go in one look, up to this many seconds. Why: a look at 20 s costs little more than one at 3 s.

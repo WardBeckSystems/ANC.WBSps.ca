@@ -1,5 +1,5 @@
 /*! Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). */
-/* The ANC rack (ANC.WBSps.ca/web/index.ts): ADG-40 generator, ADR-40 receiver. Materials and ink from the theme tokens. */
+/* The ANC rack (ANC.WBSps.ca/web/index.ts): M5040G generator, M5040R receiver. Materials and ink from the theme tokens. */
 .anc-mod { gap: 4px; }
 .anc-screen { display: block; cursor: pointer; }
 .anc-screen:is(:hover, :focus-visible) { outline: 1px solid rgba(255, 59, 47, 0.55); outline-offset: 1px; }
@@ -22,7 +22,7 @@
   font: 700 0.95rem ui-monospace, 'DejaVu Sans Mono', Menlo, monospace; letter-spacing: 0.06em;
 }
 .anc-type::placeholder { color: rgba(255, 216, 74, 0.35); }
-/* ADC-40 ANC chat room: six rows (me, then five talkers): a lamp, the yellow name, the last line. SCALE RULE: the rows
+/* M5040T ANC chat room: six rows (me, then five talkers): a lamp, the yellow name, the last line. SCALE RULE: the rows
    fill the module's width, the lamps are rack size. */
 .anc-seats { display: flex; flex-direction: column; gap: 5px; }
 .anc-seat { display: grid; grid-template-columns: 16px minmax(0, 2fr) minmax(0, 5fr); gap: 6px; align-items: center; cursor: pointer; }
@@ -41,7 +41,7 @@
    than the module. */
 .anc-log { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
 .anc-log-row { flex: none; display: grid; grid-template-columns: minmax(0, 8fr) minmax(0, 28fr); gap: 4px; align-items: center; }
-/* ACC-40 closed captioner: its settings two in a row, then the captions to the foot of the module. */
+/* M5040C closed captioner: its settings two in a row, then the captions to the foot of the module. */
 .acc-set { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 6px; }
 .acc-set > .wbs-mod-grp { min-width: 0; }
 .acc-row { grid-template-columns: minmax(0, 8fr) minmax(0, 32fr); }

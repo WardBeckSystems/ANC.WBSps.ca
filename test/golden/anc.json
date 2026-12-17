@@ -2,7 +2,7 @@
   "view": "anc",
   "modules": [
     {
-      "model": "ADG-40",
+      "model": "M5040G",
       "keys": 8,
       "lit": [
         1,
@@ -23,7 +23,7 @@
       ]
     },
     {
-      "model": "ADR-40",
+      "model": "M5040R",
       "keys": 3,
       "lit": [],
       "dm": [
@@ -44,7 +44,7 @@
       ]
     },
     {
-      "model": "ADC-40",
+      "model": "M5040T",
       "keys": 17,
       "lit": [],
       "dm": [
@@ -84,7 +84,7 @@
       ]
     },
     {
-      "model": "ACC-40",
+      "model": "M5040C",
       "keys": 6,
       "lit": [],
       "dm": [

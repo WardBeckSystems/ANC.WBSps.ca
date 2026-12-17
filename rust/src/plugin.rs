@@ -62,18 +62,18 @@ pub fn params() -> Vec<wbs_plugin::params::Param> {
     const M: &str = "anc";
     const A: &str = "/api/anc";
     let mut v = vec![
-        Param::boolean(M, "anc/gen/enable", "ADG-40 · SEND").read(A, "/gen/enable").write(A, r#"{"gen": {"enable": $v}}"#).on_air(),
-        Param::boolean(M, "anc/gen/meta", "ADG-40 · META").read(A, "/gen/meta").write(A, r#"{"gen": {"meta": $v}}"#),
-        Param::text(M, "anc/gen/caption", "ADG-40 · CAPTION").read(A, "/gen/caption").write(A, r#"{"gen": {"caption": $v}}"#).on_air(),
-        Param::text(M, "anc/gen/text", "ADG-40 · METADATA (typed; empty = the song)").read(A, "/gen/text").write(A, r#"{"gen": {"text": $v}}"#).on_air(),
-        Param::boolean(M, "anc/gen/art", "ADG-40 · ART (moving ASCII art)").read(A, "/gen/art").write(A, r#"{"gen": {"art": $v}}"#),
-        Param::boolean(M, "anc/gen/meters", "ADG-40 · METERS (the main meters' L and R)").read(A, "/gen/meters").write(A, r#"{"gen": {"meters": $v}}"#),
-        Param::boolean(M, "anc/rx/enable", "ADR-40 · RECEIVE").read(A, "/rx/enable").write(A, r#"{"rx": {"enable": $v}}"#),
-        Param::text(M, "anc/rx/src", "ADR-40 · SOURCE").read(A, "/rx/src").write(A, r#"{"rx": {"src": $v}}"#),
-        Param::boolean(M, "anc/chat/enable", "ADC-40 · CHAT ON").read(A, "/chat/enable").write(A, r#"{"chat": {"enable": $v}}"#).on_air(),
-        Param::text(M, "anc/chat/name", "ADC-40 · MY NAME").read(A, "/chat/name").write(A, r#"{"chat": {"name": $v}}"#),
-        Param::text(M, "anc/chat/line", "ADC-40 · SAY (a chat line)").read(A, "/chat/line").write(A, r#"{"chat": {"line": $v}}"#).on_air(),
-        Param::boolean(M, "anc/chat/mxl", "ADC-40 · MXL (each talker's lines as an MXL data flow)").read(A, "/chat/mxl").write(A, r#"{"chat": {"mxl": $v}}"#),
+        Param::boolean(M, "anc/gen/enable", "M5040G · SEND").read(A, "/gen/enable").write(A, r#"{"gen": {"enable": $v}}"#).on_air(),
+        Param::boolean(M, "anc/gen/meta", "M5040G · META").read(A, "/gen/meta").write(A, r#"{"gen": {"meta": $v}}"#),
+        Param::text(M, "anc/gen/caption", "M5040G · CAPTION").read(A, "/gen/caption").write(A, r#"{"gen": {"caption": $v}}"#).on_air(),
+        Param::text(M, "anc/gen/text", "M5040G · METADATA (typed; empty = the song)").read(A, "/gen/text").write(A, r#"{"gen": {"text": $v}}"#).on_air(),
+        Param::boolean(M, "anc/gen/art", "M5040G · ART (moving ASCII art)").read(A, "/gen/art").write(A, r#"{"gen": {"art": $v}}"#),
+        Param::boolean(M, "anc/gen/meters", "M5040G · METERS (the main meters' L and R)").read(A, "/gen/meters").write(A, r#"{"gen": {"meters": $v}}"#),
+        Param::boolean(M, "anc/rx/enable", "M5040R · RECEIVE").read(A, "/rx/enable").write(A, r#"{"rx": {"enable": $v}}"#),
+        Param::text(M, "anc/rx/src", "M5040R · SOURCE").read(A, "/rx/src").write(A, r#"{"rx": {"src": $v}}"#),
+        Param::boolean(M, "anc/chat/enable", "M5040T · CHAT ON").read(A, "/chat/enable").write(A, r#"{"chat": {"enable": $v}}"#).on_air(),
+        Param::text(M, "anc/chat/name", "M5040T · MY NAME").read(A, "/chat/name").write(A, r#"{"chat": {"name": $v}}"#),
+        Param::text(M, "anc/chat/line", "M5040T · SAY (a chat line)").read(A, "/chat/line").write(A, r#"{"chat": {"line": $v}}"#).on_air(),
+        Param::boolean(M, "anc/chat/mxl", "M5040T · MXL (each talker's lines as an MXL data flow)").read(A, "/chat/mxl").write(A, r#"{"chat": {"mxl": $v}}"#),
     ];
     for (id, name) in crate::panels::names() {
         v.push(Param::text(M, format!("anc/panel/{id}/source"), format!("{name} · ANC RECEIVER")).read("/api/anc/panels", format!("/panels/{id}/addr")).write(A, format!(r#"{{"panels": {{"{id}": {{"addr": $v}}}}}}"#)));

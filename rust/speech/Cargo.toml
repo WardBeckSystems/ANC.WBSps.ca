@@ -1,6 +1,6 @@
 [package]
 name = "wbs-speech"
-description = "Speech to text in pure Rust: audio cut into phrases, OpenAI Whisper on candle, the rows of a caption. A library of the ACC-40 and the C303 captioners"
+description = "Speech to text in pure Rust: audio cut into phrases, OpenAI Whisper on candle, the rows of a caption. A library of the M5040C and the C303 captioners"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true

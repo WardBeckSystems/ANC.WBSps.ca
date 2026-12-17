@@ -1,11 +1,11 @@
 /*! Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). */
 /**
- * The face of the ANC rack (MOIP → ANC): the ADG-40 generator and the ADR-40 receiver, and their clicks.
+ * The face of the ANC rack (MOIP → ANC): the M5040G generator and the M5040R receiver, and their clicks.
  *
  * The user asked for it (user, 2026-12-11: "an AnC data receiver module … and an anc data generator that
  * generates a meta data payload over SMPTE ST 2110-40 payloads … make two new modules").
  *
- * ADG-40, the generator:
+ * M5040G, the generator:
  * - SEND: sends one ST 2110-40 packet each frame (lit: it sends). Discovery announces it over SAP.
  * - TC, CC, META, METERS, ART: what it carries: ATC timecode, CEA-608 captions, the metadata. METERS puts the L and R
  *   of the main meters in place of the caption and the metadata (user, 2026-12-12: "that should be a button called
@@ -15,15 +15,15 @@
  *   caption and meta data I would like to be able to type into a box"). ENTER or a click elsewhere keeps the text.
  *   Escape keeps the old text. An empty METADATA sends the song that plays (user, 2026-12-11).
  *
- * ADR-40, the receiver:
- * - SOURCE: the stream that it takes: an ST 2110-40 stream that Discovery heard, or this Tap's own ADG-40. A click
+ * M5040R, the receiver:
+ * - SOURCE: the stream that it takes: an ST 2110-40 stream that Discovery heard, or this Tap's own M5040G. A click
  *   shows the list.
  * - RECEIVE: joins the stream. The lamp is green while packets come, and red on errors.
  * - TIMECODE, CAPTION, METADATA: what came.
  * - DID SDID: each DID / SDID that came, with its count. Its lamp is lit while it comes.
  * - SEQ, PAR, SUM: sequence gaps, parity errors and checksum errors.
  *
- * ADC-40, the ANC chat room (ANC.WBSps.ca#1): me and five talkers, other people (owner, 2026-12-14: "each seat is set
+ * M5040T, the ANC chat room (ANC.WBSps.ca#1): me and five talkers, other people (owner, 2026-12-14: "each seat is set
  * by an ANC address, or by a pointer to a flow to read, and shows that person's lines"; "every line is typed"; a line
  * goes on the wire as ANC metadata, its SENDER, SEQ, TIME, NAME and TEXT fields).
  * - CHAT: the room on (lit: it sends my presence and listens on the seats). Saying a line turns it on.
@@ -96,14 +96,14 @@ function key(on: boolean, data: string, label: string, title: string, disabled =
   return `<button type="button" class="wbs-key${on ? ' active' : ''}" ${data} aria-pressed="${on}" title="${esc(title)}"${disabled ? ' disabled' : ''}>${label}</button>`;
 }
 
-/** Gives the HTML of the ADG-40. Why: render() draws it from the last reply. */
+/** Gives the HTML of the M5040G. Why: render() draws it from the last reply. */
 function genHtml(): string {
   const g = anc.a.gen, on = anc.online;
   const idle = on ? '' : ' ir-idle';
   const live = on && g.enable && !g.error;
   const tc = !on ? 'NO TAP' : g.enable && g.tc ? g.timecode || '--:--:--:--' : 'OFF';
-  return `<section class="wbs-mod ir-mod anc-mod anc-gen" data-rack-units="2" style="--rack-units:2" aria-label="ADG-40 ANC generator">
-    <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span>ADG-40</span></div>
+  return `<section class="wbs-mod ir-mod anc-mod anc-gen" data-rack-units="2" style="--rack-units:2" aria-label="M5040G ANC generator">
+    <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span>M5040G</span></div>
     <div class="wbs-mod-does">ANC GENERATOR</div>
     <div class="wbs-mod-grp${idle}">
       <div class="anc-row"><i class="anc-lamp${live ? ' lit' : g.error ? ' bad' : ''}" title="${esc(g.error || (live ? `sending to ${g.dest}` : 'not sending'))}"></i>
@@ -126,21 +126,21 @@ function genHtml(): string {
   </section>`;
 }
 
-/** Gives the HTML of the ADR-40. Why: render() draws it from the last reply. */
+/** Gives the HTML of the M5040R. Why: render() draws it from the last reply. */
 function rxHtml(): string {
   const r = anc.a.rx, on = anc.online;
   const idle = on ? '' : ' ir-idle';
   const coming = on && r.enable && r.age_s >= 0 && r.age_s < 1.5;
   const errors = r.seq_gaps + r.parity_errors + r.checksum_errors + r.truncated + r.cdp_bad;
-  const srcName = !on ? 'NO TAP' : r.src ? r.src_name || r.src : isOwn() ? 'ADG-40' : r.group ? `${r.group}` : 'NO SOURCE';
+  const srcName = !on ? 'NO TAP' : r.src ? r.src_name || r.src : isOwn() ? 'M5040G' : r.group ? `${r.group}` : 'NO SOURCE';
   const lampTitle = !r.enable ? 'not receiving' : coming ? `${r.pps} packets a second from ${r.from} (PT ${r.pt})${errors ? `, ${errors} errors` : ''}` : r.error || `nothing from ${r.group}:${r.port}`;
   const dids = r.dids.map((d) => {
     const lit = d.age_s >= 0 && d.age_s < 1.5;
     return `<div class="anc-did" title="${esc(`DID ${d.did} SDID ${d.sdid}: ${d.name}, line ${d.line}, ${d.count} packets`)}"><i class="anc-lamp${lit ? ' lit' : ''}"></i>${dotName(`${d.did.slice(2)}${d.sdid.slice(2)} ${d.name}`, COLS, '', lit ? 'green' : 'red')}</div>`;
   }).join('');
   const err = (n: number, label: string, title: string) => `<span class="anc-err${n ? ' bad' : ''}" title="${esc(`${title}: ${n}`)}"><i class="anc-lamp${n ? ' bad' : ''}"></i>${label}</span>`;
-  return `<section class="wbs-mod ir-mod anc-mod anc-rx" data-rack-units="2" style="--rack-units:2" aria-label="ADR-40 ANC receiver">
-    <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span>ADR-40</span></div>
+  return `<section class="wbs-mod ir-mod anc-mod anc-rx" data-rack-units="2" style="--rack-units:2" aria-label="M5040R ANC receiver">
+    <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span>M5040R</span></div>
     <div class="wbs-mod-does">ANC RECEIVER</div>
     <div class="wbs-mod-grp${idle}" data-title="SOURCE">
       <span class="anc-screen" data-anc-src role="button" tabindex="0" title="${esc(`${srcName} (${r.group}:${r.port}): click to pick an ST 2110-40 stream`)}">${dotName(srcName, COLS, '', coming ? 'green' : 'red')}</span>
@@ -188,7 +188,7 @@ function seatOpts(): StepOpt[] {
   ];
 }
 
-/** Gives the HTML of the ADC-40. Why: render() draws it from the last reply. */
+/** Gives the HTML of the M5040T. Why: render() draws it from the last reply. */
 function chatHtml(): string {
   const c = anc.a.chat, on = anc.online;
   const idle = on ? '' : ' ir-idle';
@@ -216,8 +216,8 @@ function chatHtml(): string {
   const why = c.refused ? c.refused : c.error;
   const mxlTitle = !c.mxl_loaded ? `MXL: no libmxl in this Tap${c.mxl_error ? ` (${c.mxl_error})` : ''}, the room works over the network alone`
     : c.mxl_error ? `MXL: ${c.mxl_error}` : c.mxl_on ? `Writing each talker's lines as MXL data flows${c.mxl_flow ? `, mine ${c.mxl_flow}` : ''}, ${c.mxl_grains} grains: press to stop` : 'Write each talker\'s lines as MXL data flows (video/smpte291)';
-  return `<section class="wbs-mod ir-mod anc-mod anc-chat" data-rack-units="3" style="--rack-units:3" aria-label="ADC-40 ANC chat room">
-    <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span>ADC-40</span></div>
+  return `<section class="wbs-mod ir-mod anc-mod anc-chat" data-rack-units="3" style="--rack-units:3" aria-label="M5040T ANC chat room">
+    <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span>M5040T</span></div>
     <div class="wbs-mod-does">ANC CHAT</div>
     <div class="wbs-mod-grp${idle}">
       <div class="anc-row"><i class="anc-lamp${live ? ' lit' : why ? ' bad' : ''}" title="${esc(why || (live ? `in the room: ${c.sent} packets sent to ${c.dest}` : 'out of the room'))}"></i>
@@ -225,7 +225,7 @@ function chatHtml(): string {
       <div class="anc-row"><i class="anc-lamp${c.mxl_on && c.enable && !c.mxl_error ? ' lit' : c.mxl && c.mxl_error ? ' bad' : ''}" title="${esc(mxlTitle)}"></i>
         ${key(c.mxl_on, 'data-anc-chat="mxl"', 'MXL', mxlTitle, on && !c.mxl_loaded)}</div>
     </div>
-    <div class="anc-seat-set${idle}">${stepHtml('SEAT', 'anc-seat', 'ADC-40 seat')}
+    <div class="anc-seat-set${idle}">${stepHtml('SEAT', 'anc-seat', 'M5040T seat')}
       <div class="wbs-mod-grp" data-title="ADDRESS">
         <span class="anc-screen anc-two" ${picked === 0 ? '' : 'data-anc-addr role="button" tabindex="0" '}title="${esc(addrTitle)}">${dotName(a1, ADDR_COLS, '', addrInk)}${dotName(a2 || ' ', ADDR_COLS, '', addrInk)}</span>
       </div>
@@ -235,7 +235,7 @@ function chatHtml(): string {
   </section>`;
 }
 
-/** Tells if the receiver takes this Tap's own generator. Why: SOURCE then shows ADG-40, not a group. */
+/** Tells if the receiver takes this Tap's own generator. Why: SOURCE then shows M5040G, not a group. */
 function isOwn(): boolean {
   const { gen, rx } = anc.a;
   return !rx.src && ((rx.group === gen.group && rx.port === gen.port) || (rx.group === '127.0.0.1' && rx.port === gen.port));
@@ -255,7 +255,7 @@ export class AncView {
     anc.watch(this.el);
     captions.onChange(() => { captionsTick(this.el); this.render(); });
     captions.watch(this.el);
-    racks.watch(this.el); // The flows for the ACC-40's INPUT.
+    racks.watch(this.el); // The flows for the M5040C's INPUT.
     this.render();
     this.el.addEventListener('click', (e) => this.click(e));
     this.el.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && (e.target as HTMLElement).matches('[role="button"]')) this.click(e); });
@@ -327,7 +327,7 @@ export class AncView {
         ...anc.a.sources.map((x) => ({ value: x.key, label: x.name, title: `${x.protocol} · ${x.key}` })),
         ...(anc.a.chat.mxl_sources ?? []).map((x) => ({ value: x.key, label: `MXL ${x.name}`, title: `An MXL data flow on this machine · ${x.key.slice(4)}` })),
       ];
-      openDotMenu(row, choices, s?.src ?? '', (v) => { if (v === TYPE) this.typeAddr(i); else setSeat(i, { src: v }); }, undefined, `ADC-40 seat ${i + 2}`);
+      openDotMenu(row, choices, s?.src ?? '', (v) => { if (v === TYPE) this.typeAddr(i); else setSeat(i, { src: v }); }, undefined, `M5040T seat ${i + 2}`);
       return;
     }
     const edit = t.closest<HTMLElement>('[data-anc-edit]');
@@ -338,13 +338,13 @@ export class AncView {
       if (dotMenuOpenFrom(src)) { closeDotMenu(); return; }
       const r = anc.a.rx;
       const choices: DotChoice[] = [
-        { value: OWN, label: 'ADG-40 (THIS TAP)', title: `${g.group}:${g.port}` },
+        { value: OWN, label: 'M5040G (THIS TAP)', title: `${g.group}:${g.port}` },
         ...anc.a.sources.map((s) => ({ value: s.key, label: s.name, title: `${s.protocol} · ${s.key}` })),
       ];
       openDotMenu(src, choices, r.src || (isOwn() ? OWN : ''), (v) => {
         if (v === OWN) anc.set({ rx: { group: g.group, port: g.port, enable: true } });
         else anc.set({ rx: { src: v, enable: true } });
-      }, undefined, 'ADR-40 source');
+      }, undefined, 'M5040R source');
     }
   }
 
@@ -375,7 +375,7 @@ export class AncView {
     box.spellcheck = false;
     box.autocomplete = 'off';
     box.setAttribute('enterkeyhint', 'done');
-    box.setAttribute('aria-label', field === 'caption' ? 'ADG-40 caption' : 'ADG-40 metadata (empty: the song)');
+    box.setAttribute('aria-label', field === 'caption' ? 'M5040G caption' : 'M5040G metadata (empty: the song)');
     let done = false;
     const finish = (keep: boolean) => {
       if (done) return;
@@ -402,11 +402,11 @@ export class AncView {
     const acc = captionsApi(h);
     if (acc) return acc;
     const g = anc.a.gen, r = anc.a.rx;
-    const gen = 'ADG-40 ANC generator', rxm = 'ADR-40 ANC receiver';
+    const gen = 'M5040G ANC generator', rxm = 'M5040R ANC receiver';
     const gdoes = 'SMPTE ST 2110-40 ancillary data out: TC100 UTC timecode (the TCG\'s), CEA-608 captions, metadata (typed, else the song), moving ASCII art';
     const rdoes = 'SMPTE ST 2110-40 ancillary data in: what each DID / SDID carries, and its errors';
     const c = anc.a.chat;
-    const cm = 'ADC-40 ANC chat room', cdoes = 'Me and five talkers: each typed line an ST 2110-40 ANC packet (DID 50 / SDID 02) of metadata fields (SENDER, SEQ, TIME, NAME, TEXT), and an MXL data flow grain (video/smpte291), every line logged';
+    const cm = 'M5040T ANC chat room', cdoes = 'Me and five talkers: each typed line an ST 2110-40 ANC packet (DID 50 / SDID 02) of metadata fields (SENDER, SEQ, TIME, NAME, TEXT), and an MXL data flow grain (video/smpte291), every line logged';
     if (h.dataset?.ancChat === 'enable') return { module: cm, does: cdoes, control: 'CHAT', value: String(c.enable), range: 'true | false', method: 'POST', path: '/api/anc', body: { chat: { enable: !c.enable } }, read: '/api/anc → .chat.enable' };
     if (h.dataset?.ancChat === 'mxl') return { module: cm, does: cdoes, control: 'MXL', value: String(c.mxl), range: 'true | false', method: 'POST', path: '/api/anc', body: { chat: { mxl: !c.mxl } }, read: '/api/anc → .chat.mxl_on' };
     if (h.dataset?.ancMe === 'line') return { module: cm, does: cdoes, control: 'SAY', value: c.line, range: 'UTF-8, up to 255 bytes with my name', method: 'POST', path: '/api/anc', body: { chat: { line: '<text>' } }, read: '/api/anc → .chat.lines' };

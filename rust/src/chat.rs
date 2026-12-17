@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The ADC-40 ANC chat room: me and five talkers. Each line goes out as SMPTE ST 2110-40 ancillary data, and every
+//! The M5040T ANC chat room: me and five talkers. Each line goes out as SMPTE ST 2110-40 ancillary data, and every
 //! line is logged.
 //!
 //! Why: ANC.WBSps.ca#1 asks for a chat room over ANC: me plus 5 talkers, the lines sent as ANC metadata, every line
@@ -11,7 +11,7 @@
 //! (structured fields), not as plain text. A talker types a line and hits Enter, and it goes out over ANC at once;
 //! the receiver keeps a time-stamped history, every line with its time and sender, oldest first.
 //!
-//! A chat line is one ANC packet, DID 0x50 / SDID 0x02 (st2110_40::CHAT_SDID; the ADG-40's metadata is 50 / 01). Its
+//! A chat line is one ANC packet, DID 0x50 / SDID 0x02 (st2110_40::CHAT_SDID; the M5040G's metadata is 50 / 01). Its
 //! UDW is a metadata record (encode / decode): the format byte (1), then fields, each a tag (u8), a length (u8) and
 //! the value:
 //!
@@ -29,7 +29,7 @@
 //! The room sends to 239.40.<host octet 4>.2:5040 (127.0.0.1 in WBS_DRY_RUN), RTP payload type 100. A line goes out
 //! at once (the next 20 ms turn of the loop), then each 100 ms: 10 times in all (about 1 s), so that a lost packet
 //! does not lose the line. A receiver drops the repeats by the sender and the sequence. Discovery announces the room
-//! over SAP (owner "anc-chat"). The send obeys the install profile (profile::refuse_transmit), as the ADG-40 does.
+//! over SAP (owner "anc-chat"). The send obeys the install profile (profile::refuse_transmit), as the M5040G does.
 //!
 //! Each seat listens to one talker, set by an address (parse_addr): an ANC address "<group>[:<port>]", a pointer to
 //! an MXL data flow on this machine "mxl:<flow id>", this Tap's own room ("@own", a test on one box), or the
@@ -100,7 +100,7 @@ fn mxl_key(seat: usize) -> String {
     format!("adc40:{}:{who}", wbs_net::host_v4())
 }
 
-/// Gives 239.40.<host octet 4>.2: the room's group, beside the ADG-40's .1. Why: the two streams must not mix.
+/// Gives 239.40.<host octet 4>.2: the room's group, beside the M5040G's .1. Why: the two streams must not mix.
 pub fn chat_group() -> Ipv4Addr {
     Ipv4Addr::new(239, 40, wbs_net::host_v4().octets()[3], 2)
 }
@@ -336,7 +336,7 @@ impl Room {
     }
 }
 
-/// Gives the room (made on the first call). Why: the Tap has one ADC-40. All threads and the API find it here.
+/// Gives the room (made on the first call). Why: the Tap has one M5040T. All threads and the API find it here.
 pub(crate) fn room() -> &'static Mutex<Room> {
     static R: OnceLock<Mutex<Room>> = OnceLock::new();
     R.get_or_init(|| {
@@ -672,7 +672,7 @@ pub(crate) fn reply(sender: u32, name: &str, text: &str, mark: &Mark) -> (Line, 
     (l, udw)
 }
 
-/// Gives if the room is on, and the lines that it keeps. Why: the ADR-40's log (panels.rs) has the room's lines too.
+/// Gives if the room is on, and the lines that it keeps. Why: the M5040R's log (panels.rs) has the room's lines too.
 pub(crate) fn heard_lines() -> (bool, Vec<Line>) {
     let r = lock(room());
     (r.enable, r.lines.iter().cloned().collect())
@@ -707,10 +707,10 @@ fn mxl_write_in(room: &Mutex<Room>, sdk: &dyn services::MxlSdk, seat: usize, pkt
             return;
         }
         if seat == 0 {
-            format!("ADC-40 {}", r.name)
+            format!("M5040T {}", r.name)
         } else {
             let st = &r.seats[seat - 1];
-            format!("ADC-40 SEAT {} {}", seat + 1, [st.shown(), st.group.clone()].into_iter().find(|x| !x.is_empty()).unwrap_or_default())
+            format!("M5040T SEAT {} {}", seat + 1, [st.shown(), st.group.clone()].into_iter().find(|x| !x.is_empty()).unwrap_or_default())
         }
     };
     let res = sdk.data_write(&mxl_key(seat), &label, &grain_of(pkts));
@@ -900,7 +900,7 @@ fn chat_sdp(name: &str) -> String {
     let sess = wbs_sdp::fnv(&format!("chat{grp}{DEFAULT_PORT}"));
     let refclk = wbs_net::refclk(services::aoip().ptp_leader());
     format!(
-        "v=0\r\no=- {sess} 1 IN IP4 {host}\r\ns={name}\r\ni=Ward-Beck ADC-40 ANC chat room: chat lines as ST 2110-40 ancillary data (DID 50 / SDID 02)\r\n\
+        "v=0\r\no=- {sess} 1 IN IP4 {host}\r\ns={name}\r\ni=Ward-Beck M5040T ANC chat room: chat lines as ST 2110-40 ancillary data (DID 50 / SDID 02)\r\n\
          c=IN IP4 {grp}/32\r\nt=0 0\r\na=clock-domain:PTPv2 0\r\nm=video {DEFAULT_PORT} RTP/AVP {PT}\r\nc=IN IP4 {grp}/32\r\n\
          a=source-filter: incl IN IP4 {grp} {host}\r\na=rtpmap:{PT} smpte291/90000\r\na=fmtp:{PT} DID_SDID={{0x50,0x02}};exactframerate={FPS}\r\n\
          a=ts-refclk:{refclk}\r\na=mediaclk:direct=0\r\n",
@@ -916,14 +916,14 @@ pub(crate) fn announce() {
     };
     let outs = if on && wbs_common::profile::refuse_transmit().is_none() {
         let s = format!("{name} CHAT");
-        vec![json!({"id": "anc-adc40", "name": s, "from": "", "src": "ADC-40", "sdp": chat_sdp(&s), "sap": true, "ravenna": false, "nmos": false})]
+        vec![json!({"id": "anc-adc40", "name": s, "from": "", "src": "M5040T", "sdp": chat_sdp(&s), "sap": true, "ravenna": false, "nmos": false})]
     } else {
         Vec::new()
     };
     services::discovery().put_owned(OWNER, outs);
 }
 
-/// Gives the room's part of GET /api/anc. Why: the face draws the ADC-40 from it.
+/// Gives the room's part of GET /api/anc. Why: the face draws the M5040T from it.
 pub(crate) fn chat_json() -> Value {
     chat_json_of(&lock(room()))
 }
@@ -1008,7 +1008,7 @@ pub(crate) fn device() -> wbs_plugin::Device {
     let gp = format!("{}:{DEFAULT_PORT}", chat_group());
     wbs_plugin::Device {
         id: "adc-40".into(),
-        label: "ADC-40".into(),
+        label: "M5040T".into(),
         kind: "anc-chat".into(),
         on: r.enable,
         reads: if r.enable { r.seats.iter().filter(|s| s.taken()).map(Seat::addr).collect() } else { Vec::new() },
@@ -1240,7 +1240,7 @@ mod tests {
         let back = grain_packets(&padded);
         assert_eq!(back.len(), 1);
         assert_eq!(decode(&back[0].udw).unwrap().text, "ROLL VT");
-        // Another ANC packet in the grain (the ADG-40's metadata, 50 / 01) is not a chat line.
+        // Another ANC packet in the grain (the M5040G's metadata, 50 / 01) is not a chat line.
         let other = AncPacket { c: false, line: 12, hoffset: 0, stream: None, did: TEXT_DID, sdid: 0x01, udw: b"SONG".to_vec() };
         assert_eq!(grain_packets(&grain_of(&[other, pkts[0].clone()])).len(), 1);
     }
@@ -1264,13 +1264,13 @@ mod tests {
         mxl_scan_in(&room, &sdk);
         let src = chat_json_of(&lock(&room))["mxl_sources"][0]["key"].as_str().unwrap().to_string();
         assert_eq!(src, format!("{MXL}{me}"));
-        assert_eq!(sdk.flows.lock().unwrap()[&me].0, "ADC-40 ANTHONY", "the flow's label");
+        assert_eq!(sdk.flows.lock().unwrap()[&me].0, "M5040T ANTHONY", "the flow's label");
         // Seat 2 listens to my MXL flow: the first read starts at the head, so the old line is not heard again.
         {
             let mut r = lock(&room);
             let sources = r.mxl_sources.clone();
             assert!(seat_post(&mut r.seats[0], json!({"src": src}).as_object().unwrap(), &sources).unwrap());
-            assert_eq!((r.seats[0].src_name.as_str(), r.seats[0].group.as_str()), ("ADC-40 ANTHONY", ""));
+            assert_eq!((r.seats[0].src_name.as_str(), r.seats[0].group.as_str()), ("M5040T ANTHONY", ""));
         }
         assert!(mxl_read_in(&room, &sdk).is_empty(), "the head only");
         // Two more frames: the line and its repeat. The seat hears the line once. (The first line's repeats are done.)
@@ -1293,7 +1293,7 @@ mod tests {
         assert_eq!(j["seats"][0]["kind"], "mxl");
         assert_eq!(j["seats"][1]["kind"], "net");
         assert_eq!(j["seats"][1]["mxl_flow"].as_str(), Some(format!("id-{}", mxl_key(2)).as_str()));
-        assert_eq!(sdk.flows.lock().unwrap()[&format!("id-{}", mxl_key(2))].0, "ADC-40 SEAT 3 BOB");
+        assert_eq!(sdk.flows.lock().unwrap()[&format!("id-{}", mxl_key(2))].0, "M5040T SEAT 3 BOB");
         assert_eq!((j["mxl"].as_bool(), j["mxl_on"].as_bool(), j["mxl_grains"].as_u64()), (Some(true), Some(true), Some(4)));
         // MXL off: nothing more is written.
         lock(&room).mxl = false;
@@ -1321,13 +1321,13 @@ mod tests {
     fn an_mxl_seat_and_the_mxl_setting_survive_the_save_and_the_load() {
         let mut r = Room::new("ME".into());
         r.mxl = false;
-        r.seats[4] = Seat { src: format!("{MXL}4d584c00-0000-8000-8000-000000000001"), src_name: "ADC-40 STUDIO B".into(), ..Default::default() };
+        r.seats[4] = Seat { src: format!("{MXL}4d584c00-0000-8000-8000-000000000001"), src_name: "M5040T STUDIO B".into(), ..Default::default() };
         let saved = serde_json::from_str::<Value>(&serde_json::to_string(&save_json(&r)).unwrap()).unwrap();
         let mut back = Room::new("X".into());
         load_json(&mut back, &saved);
         assert!(!back.mxl);
         assert_eq!(back.seats[4].mxl_id(), Some("4d584c00-0000-8000-8000-000000000001"));
-        assert_eq!((back.seats[4].src_name.as_str(), back.seats[4].group.as_str()), ("ADC-40 STUDIO B", ""));
+        assert_eq!((back.seats[4].src_name.as_str(), back.seats[4].group.as_str()), ("M5040T STUDIO B", ""));
         let mut old = Room::new("X".into());
         load_json(&mut old, &json!({"name": "ME"}));
         assert!(old.mxl, "a room saved before slice 2 writes MXL");

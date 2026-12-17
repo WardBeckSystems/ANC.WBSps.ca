@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Moving ASCII art for the ADG-40's ART key (user, 2026-12-12: "a bunch of random moving asci art as well").
+//! Moving ASCII art for the M5040G's ART key (user, 2026-12-12: "a bunch of random moving asci art as well").
 //!
 //! A frame is two rows of 16 characters. The generator sends it as one 32-character caption row and as the
 //! metadata. A random piece plays for 12 s.
@@ -13,7 +13,7 @@
 /// The number of columns in a row. A frame is two rows. Why: two rows of 16 fill one 32-character 608 caption row.
 pub const W: usize = 16;
 
-/// The METERS piece (the L and R of the main meters). Why: the METERS key of the ADG-40 shows it alone.
+/// The METERS piece (the L and R of the main meters). Why: the METERS key of the M5040G shows it alone.
 pub const METERS: usize = 5;
 
 /// The names of the pieces. Why: the face's tooltip shows which pieces play.
