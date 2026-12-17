@@ -7,7 +7,7 @@
       "view": "anc",
       "archive": null,
       "from": null,
-      "core": { "repo": "WardBeckSystems/ANC.WBSps.ca", "path": "rust/src", "crate": "wbs-anc" },
+      "core": { "repo": "WardBeckSystems/M5040-ANC.WBSps.ca", "path": "rust/src", "crate": "wbs-anc" },
       "engine": { "plugin": "anc", "device": "adg-40" },
       "io": { "in": "data", "out": "data" },
       "guide": [
@@ -25,7 +25,7 @@
       "view": "anc",
       "archive": null,
       "from": null,
-      "core": { "repo": "WardBeckSystems/ANC.WBSps.ca", "path": "rust/src", "crate": "wbs-anc" },
+      "core": { "repo": "WardBeckSystems/M5040-ANC.WBSps.ca", "path": "rust/src", "crate": "wbs-anc" },
       "engine": { "plugin": "anc", "device": "adr-40" },
       "io": { "in": "data", "out": "none" },
       "guide": [
@@ -43,7 +43,7 @@
       "view": "anc",
       "archive": null,
       "from": null,
-      "core": { "repo": "WardBeckSystems/ANC.WBSps.ca", "path": "rust/src", "crate": "wbs-anc" },
+      "core": { "repo": "WardBeckSystems/M5040-ANC.WBSps.ca", "path": "rust/src", "crate": "wbs-anc" },
       "engine": { "plugin": "anc", "device": "adc-40" },
       "io": { "in": "data", "out": "data" },
       "guide": [
@@ -62,7 +62,7 @@
       "view": "anc",
       "archive": null,
       "from": null,
-      "core": { "repo": "WardBeckSystems/ANC.WBSps.ca", "path": "rust/speech/src", "crate": "wbs-speech" },
+      "core": { "repo": "WardBeckSystems/M5040-ANC.WBSps.ca", "path": "rust/speech/src", "crate": "wbs-speech" },
       "engine": { "plugin": "captions", "device": "acc40" },
       "io": { "in": "audio", "out": "data" },
       "guide": [

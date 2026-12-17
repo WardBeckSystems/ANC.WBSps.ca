@@ -3,10 +3,10 @@
 <!-- made:top -->
 | Module | What it does | Live module | Archive document | Core code |
 |---|---|---|---|---|
-| **M5040G ANC Generator** | TIMECODE, CAPTIONS AND METADATA TO THE NETWORK | [#anc](https://xtm.wbsps.ca/#anc) | new module | [wbs-anc](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main/rust/src) |
-| **M5040R ANC Receiver** | READS TIMECODE, CAPTIONS AND METADATA | [#anc](https://xtm.wbsps.ca/#anc) | new module | [wbs-anc](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main/rust/src) |
-| **M5040T ANC Chat** | CHAT LINES AS ANCILLARY DATA | [#anc](https://xtm.wbsps.ca/#anc) | new module | [wbs-anc](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main/rust/src) |
-| **M5040C ANC Closed Captioner** | SPEECH TO TEXT, SENT AS CAPTIONS | [#anc](https://xtm.wbsps.ca/#anc) | new module | [wbs-speech](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main/rust/speech/src) |
+| **M5040G ANC Generator** | TIMECODE, CAPTIONS AND METADATA TO THE NETWORK | [#anc](https://xtm.wbsps.ca/#anc) | new module | [wbs-anc](https://github.com/WardBeckSystems/M5040-ANC.WBSps.ca/tree/main/rust/src) |
+| **M5040R ANC Receiver** | READS TIMECODE, CAPTIONS AND METADATA | [#anc](https://xtm.wbsps.ca/#anc) | new module | [wbs-anc](https://github.com/WardBeckSystems/M5040-ANC.WBSps.ca/tree/main/rust/src) |
+| **M5040T ANC Chat** | CHAT LINES AS ANCILLARY DATA | [#anc](https://xtm.wbsps.ca/#anc) | new module | [wbs-anc](https://github.com/WardBeckSystems/M5040-ANC.WBSps.ca/tree/main/rust/src) |
+| **M5040C ANC Closed Captioner** | SPEECH TO TEXT, SENT AS CAPTIONS | [#anc](https://xtm.wbsps.ca/#anc) | new module | [wbs-speech](https://github.com/WardBeckSystems/M5040-ANC.WBSps.ca/tree/main/rust/speech/src) |
 <!-- /made:top -->
 
 ANC.WBSps.ca holds four Ward-Beck modules for ancillary data over IP (SMPTE ST 2110-40, the RFC 8331 RTP payload of
@@ -342,7 +342,7 @@ All of them, with their values now: `GET /api/params`.
 <!-- made:hooks -->
 ### DSP and engine
 
-Crate [`wbs-anc`](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main/rust/src)
+Crate [`wbs-anc`](https://github.com/WardBeckSystems/M5040-ANC.WBSps.ca/tree/main/rust/src)
 
 | Public item | What it does |
 |---|---|
@@ -370,7 +370,7 @@ Crate [`wbs-anc`](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main/rust
 | `fn post(o: &Map<String, Value>) -> Result<Value, String>` | Applies POST /api/anc to the generator and the receiver, saves the settings and gives the new status. |
 | `fn start()` | Loads the saved settings, then starts the generator, receiver, chat room, song and SAP threads. |
 
-Crate [`wbs-captions`](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main/rust/captions/src)
+Crate [`wbs-captions`](https://github.com/WardBeckSystems/M5040-ANC.WBSps.ca/tree/main/rust/captions/src)
 
 | Public item | What it does |
 |---|---|
@@ -391,7 +391,7 @@ Crate [`wbs-captions`](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main
 | `fn say(&mut self, at: f64, end: f64, text: &str) -> Vec<Row>` (`Caps`) | Adds the rows of one phrase said from `at` to `end`, and gives them. |
 | `fn start()` | Brings back the settings and starts the threads. |
 
-Crate [`wbs-speech`](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main/rust/speech/src)
+Crate [`wbs-speech`](https://github.com/WardBeckSystems/M5040-ANC.WBSps.ca/tree/main/rust/speech/src)
 
 <details>
 <summary>27 public items</summary>
@@ -428,7 +428,7 @@ Crate [`wbs-speech`](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main/r
 
 </details>
 
-Crate [`wbs-anc-wire`](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main/rust/wire/src)
+Crate [`wbs-anc-wire`](https://github.com/WardBeckSystems/M5040-ANC.WBSps.ca/tree/main/rust/wire/src)
 
 <details>
 <summary>62 public items</summary>
@@ -500,7 +500,7 @@ Crate [`wbs-anc-wire`](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main
 
 </details>
 
-Crate [`wbs-anc`](https://github.com/WardBeckSystems/ANC.WBSps.ca/tree/main/rust/src)
+Crate [`wbs-anc`](https://github.com/WardBeckSystems/M5040-ANC.WBSps.ca/tree/main/rust/src)
 
 | Public item | What it does |
 |---|---|
@@ -705,7 +705,7 @@ The packets were written from RFC 8331, ST 12-2 and CEA-708 only. The
 | `rust/src/chat.rs` | The M5040T chat room: the line's UDW, the seats, the repeats, the log, the transcript and the MXL data flows |
 | `rust/src/store.rs` | The settings in `anc.json` |
 | `rust/wire/` | The wire format, a library that both crates use: the timed record, the CEA-608 pairs, the MXL grain |
-| `rust/captions/` | The M5040C: `hear.rs` (audio), `stt.rs` (its loop), `send.rs` (ANC out and back). It writes down one flow; the intercom has the C303s ([Captioner](https://github.com/WardBeckSystems/Captioner.WBSps.ca)) |
+| `rust/captions/` | The M5040C: `hear.rs` (audio), `stt.rs` (its loop), `send.rs` (ANC out and back). It writes down one flow; the intercom has the C303s ([Captioner](https://github.com/WardBeckSystems/C303-Captioner.WBSps.ca)) |
 | `rust/speech/` | Speech to text as a library, for the M5040C and each C303: `cut.rs` (phrases), `whisper.rs`, `decoder.rs` (its words, one at a time), `model.rs` (the download), `rows.rs` (caption rows) |
 | `rust/wire/` `queue.rs` | What a captioner has to send: timed records and CEA-608, 25 times a second |
 | `rust/wire/src/st2110_40.rs` | The RFC 8331 writer and reader (10-bit words, parity, checksum, RTP), ATC and CDP |
